@@ -19,9 +19,6 @@ public sealed partial class MainWindow
     private Point _hoverPos;
     private CanvasTextFormat _fmtFolderHeader;
     private CanvasTextFormat _fmtFileLabel;
-    private CanvasTextFormat _fmtTipTitle;
-    private CanvasTextFormat _fmtTipBody;
-    private CanvasTextFormat _fmtTipPath;
     private CanvasTextFormat _fmtCenter;
 
     private void EnsureFormats()
@@ -30,9 +27,6 @@ public sealed partial class MainWindow
         const string family = "Segoe UI Variable Text";
         _fmtFolderHeader = MakeFormat(family, 12f, Microsoft.UI.Text.FontWeights.SemiBold);
         _fmtFileLabel = MakeFormat(family, 11f, Microsoft.UI.Text.FontWeights.Normal);
-        _fmtTipTitle = MakeFormat(family, 14f, Microsoft.UI.Text.FontWeights.SemiBold);
-        _fmtTipBody = MakeFormat(family, 12f, Microsoft.UI.Text.FontWeights.Normal);
-        _fmtTipPath = MakeFormat(family, 11f, Microsoft.UI.Text.FontWeights.Normal);
         _fmtCenter = MakeFormat(family, 14f, Microsoft.UI.Text.FontWeights.Normal);
     }
 
@@ -86,7 +80,6 @@ public sealed partial class MainWindow
         {
             var hb = boxes[_hoverBoxIndex];
             DrawHighlight(ds, hb, pal.HoverBorder, 2f, 0x1E);
-            DrawTooltip(ds, hb, w, h, pal);
         }
     }
 
@@ -141,35 +134,6 @@ public sealed partial class MainWindow
         ds.DrawRectangle(r, color, stroke);
     }
 
-    private void DrawTooltip(CanvasDrawingSession ds, in TreemapBox b, float cw, float ch, TreemapPalette pal)
-    {
-        EnsureFormats();
-        bool isDir = b.Kind == 1;
-        string name = _view.Data.GetName(b.Node);
-        string path = _view.Data.GetPath(b.Node);
-        ulong disk = _view.Disk[b.Node];
-        ulong size = _view.Size[b.Node];
-        ulong viewTotal = _view.Disk[_viewRoot];
-        string line2 = $"占用 {Fmt.Human(disk)} · 逻辑 {Fmt.Human(size)} · 占视图 {Fmt.Percent(disk, viewTotal)}";
-        if (isDir)
-            line2 += $" · {Fmt.Count(_view.Files[b.Node])} 个文件";
-        else
-            line2 += $" · {FileCategories.DisplayName(b.Category)}";
-        const float tw = 420f, th = 88f, pad = 12f;
-        float x = (float)_hoverPos.X + 16f;
-        float y = (float)_hoverPos.Y + 20f;
-        if (x + tw > cw - 6f) x = (float)_hoverPos.X - tw - 14f;
-        if (y + th > ch - 6f) y = (float)_hoverPos.Y - th - 14f;
-        x = Math.Max(6f, Math.Min(x, Math.Max(6f, cw - tw - 6f)));
-        y = Math.Max(6f, Math.Min(y, Math.Max(6f, ch - th - 6f)));
-        var tr = new Rect(x, y, tw, th);
-        ds.FillRoundedRectangle(tr, 6f, 6f, pal.TooltipBg);
-        ds.DrawRoundedRectangle(tr, 6f, 6f, pal.TooltipBorder, 1f);
-        ds.DrawText(name, new Rect(x + pad, y + 8, tw - pad * 2, 22), pal.TooltipTitle, _fmtTipTitle);
-        ds.DrawText(line2, new Rect(x + pad, y + 33, tw - pad * 2, 18), pal.TooltipBody, _fmtTipBody);
-        ds.DrawText(path, new Rect(x + pad, y + 55, tw - pad * 2, 26), pal.TooltipPath, _fmtTipPath);
-    }
-
     private void DrawCenterMessage(CanvasDrawingSession ds, string text, float w, float h, TreemapPalette pal)
     {
         EnsureFormats();
@@ -180,28 +144,102 @@ public sealed partial class MainWindow
         ds.DrawText(text, new Rect(x, y, (float)bounds.Width + 12f, (float)bounds.Height + 12f), pal.TooltipBody, _fmtCenter);
     }
 
+    private void FillHoverTip(int node)
+    {
+        if (_view == null || node < 0 || node >= _view.Count) return;
+        var n = _view.Data.GetNode(node);
+        bool isDir = n.IsDir;
+        string name = _view.Data.GetName(node);
+        string path = _view.Data.GetPath(node);
+        if (isDir)
+        {
+            TipKind.Text = "文件夹";
+            TipExtra.Text = $"包含 {Fmt.Count(_view.Files[node])} 个文件 · {Fmt.Count(n.DirCount)} 个子文件夹";
+        }
+        else
+        {
+            byte cat = FileCategories.Of(name);
+            int dot = name.LastIndexOf('.');
+            string ext = dot >= 0 && dot < name.Length - 1 ? name[(dot + 1)..].ToUpperInvariant() : "无扩展名";
+            TipKind.Text = $"文件 · {FileCategories.DisplayName(cat)} · {ext}";
+            int parent = n.Parent;
+            string parentName = parent >= 0 && parent < _view.Count ? _view.Data.GetName(parent) : string.Empty;
+            TipExtra.Text = $"位于 {parentName} · 实际分配 {Fmt.Count(_view.Disk[node])} 字节";
+        }
+        TipName.Text = name;
+        TipPath.Text = path;
+        TipDisk.Text = $"{Fmt.Human(_view.Disk[node])}（{Fmt.Count(_view.Disk[node])} B）";
+        TipLogical.Text = $"{Fmt.Human(_view.Size[node])}（{Fmt.Count(_view.Size[node])} B）";
+        ulong viewTotal = _view.Disk[_viewRoot];
+        ulong rootTotal = _view.Disk[0];
+        TipShare.Text = Fmt.Percent(_view.Disk[node], viewTotal);
+        TipShareRoot.Text = Fmt.Percent(_view.Disk[node], rootTotal);
+        TipShareBar.Value = viewTotal > 0 ? Math.Min(100.0, _view.Disk[node] * 100.0 / viewTotal) : 0;
+    }
+
+    private void PlaceHoverTip()
+    {
+        if (HoverTip.Visibility != Visibility.Visible) return;
+        const double gap = 16;
+        double cw = TreemapCanvas.ActualWidth;
+        double ch = TreemapCanvas.ActualHeight;
+        double tw = double.IsNaN(HoverTip.Width) ? 372 : HoverTip.Width;
+        HoverTip.Measure(new Size(tw, double.PositiveInfinity));
+        double th = HoverTip.DesiredSize.Height;
+        double x = _hoverPos.X + gap;
+        double y = _hoverPos.Y + gap + 4;
+        if (x + tw > cw - 6) x = _hoverPos.X - tw - gap + 2;
+        if (y + th > ch - 6) y = _hoverPos.Y - th - gap - 4;
+        x = Math.Max(6, Math.Min(x, Math.Max(6, cw - tw - 6)));
+        y = Math.Max(6, Math.Min(y, Math.Max(6, ch - th - 6)));
+        HoverTip.Margin = new Thickness(x, y, 0, 0);
+    }
+
+    private void UpdateHoverTip()
+    {
+        if (_hoverBoxIndex < 0 || _hoverBoxIndex >= _layout.Boxes.Count || _view == null)
+        {
+            HoverTip.Visibility = Visibility.Collapsed;
+            return;
+        }
+        int node = _layout.Boxes[_hoverBoxIndex].Node;
+        if (node < 0 || node >= _view.Count)
+        {
+            HoverTip.Visibility = Visibility.Collapsed;
+            return;
+        }
+        FillHoverTip(node);
+        HoverTip.Visibility = Visibility.Visible;
+        PlaceHoverTip();
+    }
+
     private void TreemapCanvas_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
-        if (_view == null || _view.Count == 0) return;
         var pt = e.GetCurrentPoint(TreemapCanvas).Position;
         _hoverPos = pt;
+        _pointerInCanvas = true;
+        if (_view == null || _view.Count == 0) return;
         int idx = _layout.HitTest((float)pt.X, (float)pt.Y);
         if (idx != _hoverBoxIndex)
         {
             _hoverBoxIndex = idx;
+            UpdateHoverTip();
             TreemapCanvas.Invalidate();
         }
         else if (idx >= 0)
         {
+            PlaceHoverTip();
             TreemapCanvas.Invalidate();
         }
     }
 
     private void TreemapCanvas_PointerExited(object sender, PointerRoutedEventArgs e)
     {
+        _pointerInCanvas = false;
         if (_hoverBoxIndex != -1)
         {
             _hoverBoxIndex = -1;
+            HoverTip.Visibility = Visibility.Collapsed;
             TreemapCanvas.Invalidate();
         }
     }

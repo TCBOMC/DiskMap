@@ -39,6 +39,7 @@ public sealed partial class MainWindow : Window
     private readonly List<int> _navBack = new();
     private readonly List<int> _crumbNodes = new();
     private int _selectedNode = -1;
+    private bool _pointerInCanvas;
     private uint _scanThreads;
     private int _refreshFps;
     private bool _initialized;
@@ -53,6 +54,7 @@ public sealed partial class MainWindow : Window
         _scanThreads = (uint)Math.Clamp(_settings.Threads, 0, 64);
         _refreshFps = Math.Clamp(_settings.RefreshFps <= 0 ? 10 : _settings.RefreshFps, 1, 60);
         _palette = TreemapPalette.Create(IsDarkTheme());
+        ApplyHoverTipPalette();
         ConfigureWindow();
         SetupDrives();
         UpdateLegend();
@@ -205,6 +207,7 @@ public sealed partial class MainWindow : Window
     private void RootGrid_ActualThemeChanged(FrameworkElement sender, object args)
     {
         _palette = TreemapPalette.Create(IsDarkTheme());
+        ApplyHoverTipPalette();
         UpdateLegend();
         TreemapCanvas.Invalidate();
     }
@@ -219,6 +222,14 @@ public sealed partial class MainWindow : Window
         {
         }
         return new SolidColorBrush(Windows.UI.Color.FromArgb(255, 128, 128, 128));
+    }
+
+    private void ApplyHoverTipPalette()
+    {
+        var pal = _palette ?? TreemapPalette.Create(IsDarkTheme());
+        var bg = pal.TooltipBg;
+        HoverTip.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, bg.R, bg.G, bg.B));
+        HoverTip.BorderBrush = new SolidColorBrush(pal.TooltipBorder);
     }
 
     private void UpdateLegend()
@@ -377,12 +388,10 @@ public sealed partial class MainWindow : Window
         if (_selectedNode >= 0 && (_selectedNode >= _view.Count || _view.Excluded[_selectedNode] != 0))
         {
             _selectedNode = -1;
-            DetailsPane.Visibility = Visibility.Collapsed;
         }
         RebuildLayout();
         UpdateBreadcrumb();
         UpdateNavButtons();
-        if (_selectedNode >= 0) FillItemDetails(_selectedNode);
         UpdateStatusAfterScan();
         _settings.LastFilter = FilterBox.Text ?? string.Empty;
         _settings.Save();
@@ -449,8 +458,9 @@ public sealed partial class MainWindow : Window
         _crumbNodes.Clear();
         _selectedNode = -1;
         _hoverBoxIndex = -1;
+        _pointerInCanvas = false;
         PathBar.ItemsSource = null;
-        DetailsPane.Visibility = Visibility.Collapsed;
+        HoverTip.Visibility = Visibility.Collapsed;
         SetScanningUi(true, root);
         _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1000.0 / _refreshFps) };
         _pollTimer.Tick += PollTimer_Tick;
@@ -476,9 +486,10 @@ public sealed partial class MainWindow : Window
         _crumbNodes.Clear();
         _selectedNode = -1;
         _hoverBoxIndex = -1;
+        _pointerInCanvas = false;
         _filter = FilterSpec.Empty;
         PathBar.ItemsSource = null;
-        DetailsPane.Visibility = Visibility.Collapsed;
+        HoverTip.Visibility = Visibility.Collapsed;
     }
 
     private void AbortScanState(string status)
@@ -501,8 +512,9 @@ public sealed partial class MainWindow : Window
         _crumbNodes.Clear();
         _selectedNode = -1;
         _hoverBoxIndex = -1;
+        _pointerInCanvas = false;
         PathBar.ItemsSource = null;
-        DetailsPane.Visibility = Visibility.Collapsed;
+        HoverTip.Visibility = Visibility.Collapsed;
         _scanning = false;
         SetScanningUi(false, null);
         EmptyState.Visibility = Visibility.Visible;
@@ -585,12 +597,10 @@ public sealed partial class MainWindow : Window
                     if (_selectedNode >= _view.Count || (_selectedNode >= 0 && _view.Excluded[_selectedNode] != 0))
                     {
                         _selectedNode = -1;
-                        DetailsPane.Visibility = Visibility.Collapsed;
                     }
                     RebuildLayout();
                     UpdateBreadcrumb();
                     UpdateNavButtons();
-                    if (_selectedNode >= 0) FillItemDetails(_selectedNode);
                     UpdateStatusRightView();
                 }
             }
@@ -648,17 +658,10 @@ public sealed partial class MainWindow : Window
             if (m >= 0 && m < _view.Count && (_filter.IsEmpty || _view.Excluded[m] == 0)) _selectedNode = m;
         }
         _navBack.Clear();
-        _hoverBoxIndex = -1;
         SetScanningUi(false, null);
         RebuildLayout();
         UpdateBreadcrumb();
         UpdateNavButtons();
-        if (_selectedNode >= 0 && DetailsPane.Visibility == Visibility.Visible) FillItemDetails(_selectedNode);
-        else
-        {
-            _selectedNode = -1;
-            DetailsPane.Visibility = Visibility.Collapsed;
-        }
         UpdateStatusAfterScan();
         _settings.LastFilter = FilterBox.Text ?? string.Empty;
         _settings.Save();
@@ -668,6 +671,8 @@ public sealed partial class MainWindow : Window
     {
         if (_view == null)
         {
+            _hoverBoxIndex = -1;
+            HoverTip.Visibility = Visibility.Collapsed;
             TreemapCanvas.Invalidate();
             return;
         }
@@ -679,7 +684,17 @@ public sealed partial class MainWindow : Window
             h = 560f;
         }
         _layout.Build(_view, _viewRoot, w, h);
-        _hoverBoxIndex = -1;
+        if (_pointerInCanvas && _view.Count > 0)
+        {
+            _hoverBoxIndex = _layout.HitTest((float)_hoverPos.X, (float)_hoverPos.Y);
+            if (_hoverBoxIndex >= 0) UpdateHoverTip();
+            else HoverTip.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            _hoverBoxIndex = -1;
+            HoverTip.Visibility = Visibility.Collapsed;
+        }
         TreemapCanvas.Invalidate();
     }
 
@@ -703,7 +718,6 @@ public sealed partial class MainWindow : Window
         if (pushBack) _navBack.Add(_viewRoot);
         _viewRoot = node;
         _selectedNode = -1;
-        DetailsPane.Visibility = Visibility.Collapsed;
         RebuildLayout();
         UpdateBreadcrumb();
         UpdateNavButtons();
@@ -718,7 +732,6 @@ public sealed partial class MainWindow : Window
         if (prev < 0 || prev >= _view.Count) return;
         _viewRoot = prev;
         _selectedNode = -1;
-        DetailsPane.Visibility = Visibility.Collapsed;
         RebuildLayout();
         UpdateBreadcrumb();
         UpdateNavButtons();
@@ -795,7 +808,6 @@ public sealed partial class MainWindow : Window
     private void HideDetailsPane()
     {
         _selectedNode = -1;
-        DetailsPane.Visibility = Visibility.Collapsed;
         TreemapCanvas.Invalidate();
     }
 
@@ -807,46 +819,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         _selectedNode = node;
-        DetailsPane.Visibility = Visibility.Visible;
-        FillItemDetails(node);
         TreemapCanvas.Invalidate();
-    }
-
-    private void FillItemDetails(int node)
-    {
-        if (_view == null || node < 0 || node >= _view.Count) return;
-        var n = _view.Data.GetNode(node);
-        bool isDir = n.IsDir;
-        string name = _view.Data.GetName(node);
-        string path = _view.Data.GetPath(node);
-        if (isDir)
-        {
-            ItemKind.Text = "文件夹";
-            ItemExtra.Text = $"包含 {Fmt.Count(_view.Files[node])} 个文件 · {Fmt.Count(n.DirCount)} 个子文件夹";
-            OpenItemText.Text = "在资源管理器中打开";
-            ZoomItemButton.Visibility = node != _viewRoot ? Visibility.Visible : Visibility.Collapsed;
-        }
-        else
-        {
-            byte cat = FileCategories.Of(name);
-            int dot = name.LastIndexOf('.');
-            string ext = dot >= 0 && dot < name.Length - 1 ? name[(dot + 1)..].ToUpperInvariant() : "无扩展名";
-            ItemKind.Text = $"文件 · {FileCategories.DisplayName(cat)} · {ext}";
-            int parent = n.Parent;
-            string parentName = parent >= 0 && parent < _view.Count ? _view.Data.GetName(parent) : string.Empty;
-            ItemExtra.Text = $"位于 {parentName} · 实际分配 {Fmt.Count(_view.Disk[node])} 字节";
-            OpenItemText.Text = "在资源管理器中显示";
-            ZoomItemButton.Visibility = Visibility.Collapsed;
-        }
-        ItemName.Text = name;
-        ItemPath.Text = path;
-        ItemDisk.Text = $"{Fmt.Human(_view.Disk[node])}（{Fmt.Count(_view.Disk[node])} B）";
-        ItemLogical.Text = $"{Fmt.Human(_view.Size[node])}（{Fmt.Count(_view.Size[node])} B）";
-        ulong viewTotal = _view.Disk[_viewRoot];
-        ulong rootTotal = _view.Disk[0];
-        ItemShare.Text = Fmt.Percent(_view.Disk[node], viewTotal);
-        ItemShareRoot.Text = Fmt.Percent(_view.Disk[node], rootTotal);
-        ItemShareBar.Value = viewTotal > 0 ? Math.Min(100.0, _view.Disk[node] * 100.0 / viewTotal) : 0;
     }
 
     private void UpdateStatusAfterScan()
@@ -891,16 +864,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void OpenItemButton_Click(object sender, RoutedEventArgs e) => OpenSelectedInExplorer();
-
-    private void ZoomItemButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_selectedNode >= 0 && _view != null && _selectedNode < _view.Count && _view.Data.GetNode(_selectedNode).IsDir)
-            NavigateTo(_selectedNode, true);
-    }
-
-    private void CopyPathButton_Click(object sender, RoutedEventArgs e) => CopySelectedPath();
-
     private void UpdateThreadMenuChecks()
     {
         int t = Math.Clamp(_settings.Threads, 0, 64);
@@ -940,6 +903,7 @@ public sealed partial class MainWindow : Window
             _settings.Save();
             UpdateThemeMenuChecks();
             _palette = TreemapPalette.Create(IsDarkTheme());
+            ApplyHoverTipPalette();
             UpdateLegend();
             TreemapCanvas.Invalidate();
         }
