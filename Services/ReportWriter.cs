@@ -90,6 +90,9 @@ public static class ReportWriter
         var disk = view.Disk;
         var excl = view.Excluded;
         int count = view.Count;
+        int dirCount = 0;
+        for (int i = 0; i < count; i++)
+            if (data.GetNode(i).IsDir) dirCount++;
         using var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read, 1 << 20);
         using var w = new Utf8JsonWriter(fs, new JsonWriterOptions { Indented = false, SkipValidation = true });
         w.WriteStartObject();
@@ -97,8 +100,8 @@ public static class ReportWriter
         if (!string.IsNullOrEmpty(filter)) w.WriteString("filter", filter);
         w.WriteNumber("elapsed_ms", Math.Round(elapsedMs, 1));
         w.WriteBoolean("filtered", view.IsFiltered);
-        w.WriteNumber("folders", (long)data.Info.TotalDirs);
-        w.WriteNumber("files", (long)data.Info.TotalFiles);
+        w.WriteNumber("folders", (long)dirCount);
+        w.WriteNumber("files", (long)(count - dirCount));
         w.WriteNumber("logical_bytes", view.TotalSize);
         w.WriteNumber("disk_bytes", view.TotalDisk);
         w.WriteString("generated_at", DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss"));

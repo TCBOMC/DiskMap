@@ -65,10 +65,10 @@ public sealed partial class MainWindow
         float w = (float)sender.ActualWidth;
         float h = (float)sender.ActualHeight;
         ds.Clear(pal.CanvasBg);
-        if (_scanning || _view == null) return;
+        if (_view == null) return;
         if (_layout.Boxes.Count == 0)
         {
-            DrawCenterMessage(ds, "当前视图没有可显示的占用项", w, h, pal);
+            DrawCenterMessage(ds, _scanning ? "正在扫描…" : "当前视图没有可显示的占用项", w, h, pal);
             return;
         }
         EnsureFormats();
@@ -182,7 +182,7 @@ public sealed partial class MainWindow
 
     private void TreemapCanvas_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
-        if (_view == null || _scanning) return;
+        if (_view == null || _view.Count == 0) return;
         var pt = e.GetCurrentPoint(TreemapCanvas).Position;
         _hoverPos = pt;
         int idx = _layout.HitTest((float)pt.X, (float)pt.Y);
@@ -208,7 +208,7 @@ public sealed partial class MainWindow
 
     private void TreemapCanvas_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (_view == null || _scanning) return;
+        if (_view == null || _view.Count == 0) return;
         var cp = e.GetCurrentPoint(TreemapCanvas);
         if (!cp.Properties.IsLeftButtonPressed) return;
         int idx = _layout.HitTest((float)cp.Position.X, (float)cp.Position.Y);
@@ -217,7 +217,7 @@ public sealed partial class MainWindow
 
     private void TreemapCanvas_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
-        if (_view == null || _scanning) return;
+        if (_view == null || _view.Count == 0) return;
         var pt = e.GetPosition(TreemapCanvas);
         int idx = _layout.HitTest((float)pt.X, (float)pt.Y);
         if (idx < 0) return;
@@ -235,7 +235,7 @@ public sealed partial class MainWindow
 
     private void TreemapCanvas_RightTapped(object sender, RightTappedRoutedEventArgs e)
     {
-        if (_view == null || _scanning) return;
+        if (_view == null || _view.Count == 0) return;
         var pt = e.GetPosition(TreemapCanvas);
         int idx = _layout.HitTest((float)pt.X, (float)pt.Y);
         if (idx < 0) return;

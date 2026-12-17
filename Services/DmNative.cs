@@ -53,6 +53,16 @@ public struct DmResult
     public double BuildMs;
 }
 
+[StructLayout(LayoutKind.Sequential)]
+public struct DmDelta
+{
+    public IntPtr NodesPtr;
+    public ulong NodeCount;
+    public IntPtr PathsPtr;
+    public ulong PathsLen;
+    public ulong TotalNodes;
+}
+
 public static class DmNative
 {
     private const string Lib = "diskmapper_core.dll";
@@ -67,6 +77,9 @@ public static class DmNative
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern uint dm_progress(IntPtr handle, out DmProgress progress);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    public static extern int dm_live_poll(IntPtr handle, ulong since, out DmDelta delta);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern int dm_result(IntPtr handle, out DmResult result);

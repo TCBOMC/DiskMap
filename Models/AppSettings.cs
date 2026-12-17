@@ -10,6 +10,7 @@ public sealed class AppSettings
     public string LastFilter { get; set; } = string.Empty;
     public int Threads { get; set; } = 0; // 0 = auto
     public int Theme { get; set; } = 0;   // 0 = system, 1 = light, 2 = dark
+    public int RefreshFps { get; set; } = 10;
 
     private static string SettingsDir =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DiskMap");
@@ -27,6 +28,7 @@ public sealed class AppSettings
                 {
                     s.Threads = Math.Clamp(s.Threads, 0, 64);
                     s.Theme = Math.Clamp(s.Theme, 0, 2);
+                    s.RefreshFps = Math.Clamp(s.RefreshFps <= 0 ? 10 : s.RefreshFps, 1, 60);
                     return s;
                 }
             }

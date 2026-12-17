@@ -122,6 +122,15 @@
                             <ToggleMenuFlyoutItem x:Name="Thread16Item" Text="16 线程" Tag="16" Click="ThreadItem_Click" />
                             <ToggleMenuFlyoutItem x:Name="Thread32Item" Text="32 线程" Tag="32" Click="ThreadItem_Click" />
                         </MenuFlyoutSubItem>
+                        <MenuFlyoutSubItem Text="实时刷新率">
+                            <ToggleMenuFlyoutItem x:Name="Fps1Item" Text="1 fps" Tag="1" Click="FpsItem_Click" />
+                            <ToggleMenuFlyoutItem x:Name="Fps5Item" Text="5 fps" Tag="5" Click="FpsItem_Click" />
+                            <ToggleMenuFlyoutItem x:Name="Fps10Item" Text="10 fps（默认）" Tag="10" Click="FpsItem_Click" />
+                            <ToggleMenuFlyoutItem x:Name="Fps15Item" Text="15 fps" Tag="15" Click="FpsItem_Click" />
+                            <ToggleMenuFlyoutItem x:Name="Fps20Item" Text="20 fps" Tag="20" Click="FpsItem_Click" />
+                            <ToggleMenuFlyoutItem x:Name="Fps30Item" Text="30 fps" Tag="30" Click="FpsItem_Click" />
+                            <ToggleMenuFlyoutItem x:Name="Fps60Item" Text="60 fps" Tag="60" Click="FpsItem_Click" />
+                        </MenuFlyoutSubItem>
                         <MenuFlyoutSubItem Text="外观主题">
                             <ToggleMenuFlyoutItem x:Name="ThemeSystemItem" Text="跟随系统" Tag="0" Click="ThemeItem_Click" />
                             <ToggleMenuFlyoutItem x:Name="ThemeLightItem" Text="浅色" Tag="1" Click="ThemeItem_Click" />
@@ -199,7 +208,7 @@
         <Grid Grid.Row="4" Margin="12,0,12,8" ColumnSpacing="10">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="300" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
             <Border
@@ -257,97 +266,22 @@
                             HorizontalAlignment="Center"
                             Margin="0,4,0,0" />
                     </StackPanel>
-
-                    <!-- Scanning overlay -->
-                    <Grid
-                        x:Name="ScanOverlay"
-                        Visibility="Collapsed"
-                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
-                        <StackPanel
-                            VerticalAlignment="Center"
-                            HorizontalAlignment="Center"
-                            Spacing="14"
-                            Width="420">
-                            <ProgressRing IsActive="True" Width="42" Height="42" HorizontalAlignment="Center" />
-                            <TextBlock
-                                x:Name="ScanTitle"
-                                Text="正在扫描..."
-                                FontSize="16"
-                                FontWeight="SemiBold"
-                                HorizontalAlignment="Center"
-                                TextAlignment="Center"
-                                TextWrapping="Wrap" />
-                            <ProgressBar x:Name="ScanProgress" IsIndeterminate="True" Width="340" />
-                            <TextBlock
-                                x:Name="ScanStats"
-                                FontSize="12"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                HorizontalAlignment="Center"
-                                TextAlignment="Center"
-                                TextWrapping="Wrap" />
-                        </StackPanel>
-                    </Grid>
                 </Grid>
             </Border>
 
-            <!-- Details pane -->
+            <!-- Details pane (shown only when an item is selected) -->
             <Border
+                x:Name="DetailsPane"
                 Grid.Column="1"
+                Width="300"
+                Visibility="Collapsed"
                 CornerRadius="8"
                 BorderThickness="1"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                 Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <Grid Padding="16">
-                        <!-- Summary -->
-                        <StackPanel x:Name="SummaryContent" Spacing="10">
-                            <TextBlock Text="扫描概览" FontSize="16" FontWeight="SemiBold" />
-                            <TextBlock
-                                x:Name="SummaryRoot"
-                                Text="尚未扫描"
-                                FontSize="12"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                TextWrapping="Wrap"
-                                IsTextSelectionEnabled="True" />
-                            <Border Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}" />
-                            <Grid ColumnSpacing="10" RowSpacing="8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                </Grid.RowDefinitions>
-                                <TextBlock Grid.Row="0" Text="占用空间" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                <TextBlock x:Name="SumDisk" Grid.Row="0" Grid.Column="1" Text="—" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Right" />
-                                <TextBlock Grid.Row="1" Text="逻辑大小" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                <TextBlock x:Name="SumLogical" Grid.Row="1" Grid.Column="1" Text="—" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Right" />
-                                <TextBlock Grid.Row="2" Text="文件夹" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                <TextBlock x:Name="SumDirs" Grid.Row="2" Grid.Column="1" Text="—" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Right" />
-                                <TextBlock Grid.Row="3" Text="文件" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                <TextBlock x:Name="SumFiles" Grid.Row="3" Grid.Column="1" Text="—" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Right" />
-                                <TextBlock Grid.Row="4" Text="耗时" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                <TextBlock x:Name="SumTime" Grid.Row="4" Grid.Column="1" Text="—" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Right" />
-                                <TextBlock Grid.Row="5" Text="过滤" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                <TextBlock x:Name="SumFilter" Grid.Row="5" Grid.Column="1" Text="无" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Right" TextWrapping="Wrap" TextAlignment="Right" />
-                            </Grid>
-                            <Border Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}" />
-                            <StackPanel Spacing="5">
-                                <TextBlock Text="操作提示" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                <TextBlock Text="· 单击方块查看详情，悬停查看路径与占比" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                <TextBlock Text="· 双击文件夹放大查看，顶部面包屑或按钮返回" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                <TextBlock Text="· 右键方块可打开资源管理器、复制路径" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                <TextBlock Text="· 过滤框支持 *.mp4、&gt;1GB、|*.tmp、\文件夹 等写法" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            </StackPanel>
-                        </StackPanel>
-
-                        <!-- Selected item -->
-                        <StackPanel x:Name="ItemContent" Spacing="10" Visibility="Collapsed">
+                        <StackPanel x:Name="ItemContent" Spacing="10">
                             <TextBlock
                                 x:Name="ItemKind"
                                 Text="文件夹"

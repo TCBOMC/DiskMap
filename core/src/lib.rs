@@ -1,11 +1,16 @@
-// DiskMap core: multithreaded full-volume scanner + tree builder (Windows, std-only).
+// DiskMap core: multithreaded full-volume scanner + incremental live tree (Windows, std-only).
 //
 // FFI entry points are consumed by the C# CLI / WinUI 3 front-end.
 // Scan semantics match fastscan.rs: FindFirstFileExW(FIND_EX_INFO_BASIC + LARGE_FETCH),
 // reparse points skipped, sparse/compressed files sized via GetCompressedFileSizeW,
 // cluster-rounded allocation, zero-byte files count one cluster.
+//
+// Live updates: every node (directories and files) is appended to a shared discovery-order
+// tree as soon as its parent directory is scanned. The front-end polls dm_live_poll() at its
+// display refresh rate and receives only nodes added since the previous poll. Final result
+// is rebuilt from the same tree into a DFS preorder sorted by disk usage.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -66,13 +71,6 @@ const STATE_ERROR: u32 = 3;
 const FLAG_DIR: u32 = 1;
 const FLAG_ROOT: u32 = 2;
 
-struct Row {
-    path: String,
-    size: u64,
-    disk: u64,
-    is_dir: bool,
-}
-
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct DmNode {
@@ -118,8 +116,29 @@ pub struct DmResult {
     pub build_ms: f64,
 }
 
+#[repr(C)]
+pub struct DmDelta {
+    pub nodes_ptr: *const DmNode,
+    pub node_count: u64,
+    pub paths_ptr: *const u8,
+    pub paths_len: u64,
+    pub total_nodes: u64,
+}
+
+#[derive(Default)]
+struct LiveState {
+    nodes: Vec<DmNode>,
+    paths: Vec<u8>,
+}
+
+struct Job {
+    path: String,
+    node: u32,
+    depth: u16,
+}
+
 struct QueueState {
-    queue: VecDeque<String>,
+    queue: VecDeque<Job>,
     pending: usize,
 }
 
@@ -127,11 +146,31 @@ struct ScanShared {
     state: Mutex<QueueState>,
     cv: Condvar,
     cancelled: AtomicBool,
+    live: Mutex<LiveState>,
     dirs: AtomicU64,
     files: AtomicU64,
     logical: AtomicU64,
     disk: AtomicU64,
     errors: AtomicU64,
+}
+
+struct Entry {
+    path: String,
+    is_dir: bool,
+    size: u64,
+    disk: u64,
+}
+
+struct DirTotals {
+    dirs: u64,
+    files: u64,
+    logical: u64,
+    disk: u64,
+}
+
+struct DirScan {
+    entries: Vec<Entry>,
+    totals: DirTotals,
 }
 
 struct ScanOutput {
@@ -148,7 +187,9 @@ struct DmHandle {
     build_ns: AtomicU64,
     cluster: u64,
     output: Mutex<Option<ScanOutput>>,
-    stats: Mutex<(u64, u64, u64, u64)>, // dirs, files, logical, disk final
+    delta_nodes: Mutex<Vec<DmNode>>,
+    delta_paths: Mutex<Vec<u8>>,
+    stats: Mutex<(u64, u64, u64, u64)>,
 }
 
 fn to_wide(s: &str) -> Vec<u16> {
@@ -202,20 +243,8 @@ fn compressed_size(path: &str) -> u64 {
     ((high as u64) << 32) | low as u64
 }
 
-struct DirTotals {
-    dirs: u64,
-    files: u64,
-    logical: u64,
-    disk: u64,
-}
-
-fn scan_dir(
-    dir: &str,
-    cluster: u64,
-    rows: &mut Vec<Row>,
-    children: &mut Vec<String>,
-    cancelled: &AtomicBool,
-) -> DirTotals {
+fn scan_dir(dir: &str, cluster: u64, cancelled: &AtomicBool) -> DirScan {
+    let mut entries = Vec::with_capacity(64);
     let mut totals = DirTotals { dirs: 0, files: 0, logical: 0, disk: 0 };
     let mut pattern = String::with_capacity(dir.len() + 8);
     if dir.len() + 3 > 248 {
@@ -240,7 +269,7 @@ fn scan_dir(
         )
     };
     if h == INVALID_HANDLE {
-        return totals;
+        return DirScan { entries, totals };
     }
 
     let root_len = dir.len();
@@ -267,8 +296,7 @@ fn scan_dir(
                 }
                 path.push_str(&name);
                 if attrs & ATTR_DIRECTORY != 0 {
-                    rows.push(Row { path: path.clone(), size: 0, disk: 0, is_dir: true });
-                    children.push(path);
+                    entries.push(Entry { path, is_dir: true, size: 0, disk: 0 });
                     totals.dirs += 1;
                 } else {
                     let size = ((data.size_high as u64) << 32) | data.size_low as u64;
@@ -286,7 +314,7 @@ fn scan_dir(
                     } else {
                         (size + cluster - 1) / cluster * cluster
                     };
-                    rows.push(Row { path, size, disk, is_dir: false });
+                    entries.push(Entry { path, is_dir: false, size, disk });
                     totals.files += 1;
                     totals.logical += size;
                     totals.disk += disk;
@@ -301,12 +329,10 @@ fn scan_dir(
     unsafe {
         FindClose(h);
     }
-    totals
+    DirScan { entries, totals }
 }
 
-fn worker(sh: Arc<ScanShared>, cluster: u64) -> Vec<Row> {
-    let mut rows: Vec<Row> = Vec::with_capacity(4096);
-    let mut children: Vec<String> = Vec::with_capacity(64);
+fn worker(sh: Arc<ScanShared>, cluster: u64) {
     loop {
         if sh.cancelled.load(Ordering::Relaxed) {
             break;
@@ -317,8 +343,8 @@ fn worker(sh: Arc<ScanShared>, cluster: u64) -> Vec<Row> {
                 if sh.cancelled.load(Ordering::Relaxed) {
                     break None;
                 }
-                if let Some(d) = st.queue.pop_front() {
-                    break Some(d);
+                if let Some(j) = st.queue.pop_front() {
+                    break Some(j);
                 }
                 if st.pending == 0 {
                     sh.cv.notify_all();
@@ -327,20 +353,48 @@ fn worker(sh: Arc<ScanShared>, cluster: u64) -> Vec<Row> {
                 st = sh.cv.wait(st).unwrap();
             }
         };
-        let dir = match job {
-            Some(d) => d,
+        let job = match job {
+            Some(j) => j,
             None => break,
         };
-        children.clear();
-        let t = scan_dir(&dir, cluster, &mut rows, &mut children, &sh.cancelled);
+        let scanned = scan_dir(&job.path, cluster, &sh.cancelled);
+        let t = scanned.totals;
         sh.dirs.fetch_add(t.dirs, Ordering::Relaxed);
         sh.files.fetch_add(t.files, Ordering::Relaxed);
         sh.logical.fetch_add(t.logical, Ordering::Relaxed);
         sh.disk.fetch_add(t.disk, Ordering::Relaxed);
+        let mut children: Vec<Job> = Vec::new();
+        if !sh.cancelled.load(Ordering::Relaxed) {
+            let depth = job.depth.saturating_add(1);
+            let mut live = sh.live.lock().unwrap();
+            for e in scanned.entries {
+                let id = live.nodes.len() as u32;
+                let offset = live.paths.len() as u64;
+                live.paths.extend_from_slice(e.path.as_bytes());
+                let flags = if e.is_dir { FLAG_DIR } else { 0 };
+                live.nodes.push(DmNode {
+                    path_offset: offset,
+                    path_len: e.path.len() as u32,
+                    flags,
+                    parent: job.node as i32,
+                    first_child: -1,
+                    next_sibling: -1,
+                    depth,
+                    reserved: 0,
+                    size: e.size,
+                    disk: e.disk,
+                    file_count: if e.is_dir { 0 } else { 1 },
+                    dir_count: 0,
+                });
+                if e.is_dir {
+                    children.push(Job { path: e.path, node: id, depth });
+                }
+            }
+        }
         let pushed = children.len();
         {
             let mut st = sh.state.lock().unwrap();
-            for c in children.drain(..) {
+            for c in children {
                 st.queue.push_back(c);
             }
             st.pending += pushed;
@@ -352,53 +406,30 @@ fn worker(sh: Arc<ScanShared>, cluster: u64) -> Vec<Row> {
             }
         }
     }
-    rows
 }
 
-fn build_tree(mut rows: Vec<Row>, root: &str) -> (ScanOutput, u64, u64, u64, u64) {
-    // Root is always node 0.
-    rows.insert(0, Row { path: root.to_string(), size: 0, disk: 0, is_dir: true });
-    let count = rows.len();
-    let mut index: HashMap<&str, u32> = HashMap::with_capacity(count + count / 4);
-    for (i, r) in rows.iter().enumerate() {
-        index.insert(r.path.as_str(), i as u32);
-    }
-
+fn build_tree(live: LiveState) -> (ScanOutput, u64, u64, u64, u64) {
+    let LiveState { nodes: src, paths: src_paths } = live;
+    let count = src.len();
     let mut parent: Vec<i32> = vec![-1; count];
     for i in 1..count {
-        let p = rows[i].path.as_str();
-        let b = p.as_bytes();
-        let mut end = p.len();
-        while end > 0 && b[end - 1] == b'\\' {
-            end -= 1;
-        }
-        if let Some(pos) = p[..end].rfind('\\') {
-            let lookup: &str = if pos == 2 && b.len() > 2 && b[1] == b':' {
-                &p[..3]
-            } else {
-                &p[..pos]
-            };
-            parent[i] = index.get(lookup).map(|&v| v as i32).unwrap_or(0);
-        } else {
-            parent[i] = 0;
-        }
+        parent[i] = src[i].parent;
     }
-    drop(index);
 
     let mut total_size: Vec<u64> = vec![0; count];
     let mut total_disk: Vec<u64> = vec![0; count];
     let mut file_count: Vec<u64> = vec![0; count];
     let mut dir_count: Vec<u64> = vec![0; count];
     for i in 1..count {
-        if rows[i].is_dir {
+        if (src[i].flags & FLAG_DIR) != 0 {
             let mut p = parent[i];
             while p >= 0 {
                 dir_count[p as usize] += 1;
                 p = parent[p as usize];
             }
         } else {
-            let s = rows[i].size;
-            let d = rows[i].disk;
+            let s = src[i].size;
+            let d = src[i].disk;
             total_size[i] = s;
             total_disk[i] = d;
             file_count[i] = 1;
@@ -412,7 +443,6 @@ fn build_tree(mut rows: Vec<Row>, root: &str) -> (ScanOutput, u64, u64, u64, u64
         }
     }
 
-    // Children grouping (counting sort), then sort each parent's children by disk desc, path asc.
     let mut child_total: Vec<u32> = vec![0; count];
     for i in 1..count {
         child_total[parent[i] as usize] += 1;
@@ -421,7 +451,7 @@ fn build_tree(mut rows: Vec<Row>, root: &str) -> (ScanOutput, u64, u64, u64, u64
     for i in 0..count {
         offset[i + 1] = offset[i] + child_total[i];
     }
-    let mut kids: Vec<u32> = vec![0; (count - 1).max(0)];
+    let mut kids: Vec<u32> = vec![0; count.saturating_sub(1)];
     let mut cursor: Vec<u32> = offset[..count].to_vec();
     for i in 1..count {
         let p = parent[i] as usize;
@@ -429,16 +459,18 @@ fn build_tree(mut rows: Vec<Row>, root: &str) -> (ScanOutput, u64, u64, u64, u64
         cursor[p] += 1;
     }
     drop(cursor);
+    let path_of = |i: usize| -> &[u8] {
+        let n = &src[i];
+        let start = n.path_offset as usize;
+        &src_paths[start..start + n.path_len as usize]
+    };
     for p in 0..count {
         let (a, b) = (offset[p] as usize, offset[p + 1] as usize);
         if b - a > 1 {
-            let slice = &mut kids[a..b];
-            slice.sort_by(|&x, &y| {
-                let rx = &rows[x as usize];
-                let ry = &rows[y as usize];
-                ry.disk
-                    .cmp(&rx.disk)
-                    .then_with(|| rx.path.as_bytes().cmp(ry.path.as_bytes()))
+            kids[a..b].sort_by(|&x, &y| {
+                total_disk[y as usize]
+                    .cmp(&total_disk[x as usize])
+                    .then_with(|| path_of(x as usize).cmp(path_of(y as usize)))
             });
         }
     }
@@ -451,7 +483,6 @@ fn build_tree(mut rows: Vec<Row>, root: &str) -> (ScanOutput, u64, u64, u64, u64
         }
     }
 
-    // Iterative preorder.
     let mut order: Vec<u32> = Vec::with_capacity(count);
     let mut stack: Vec<u32> = Vec::with_capacity(256);
     stack.push(0);
@@ -476,49 +507,46 @@ fn build_tree(mut rows: Vec<Row>, root: &str) -> (ScanOutput, u64, u64, u64, u64
     }
 
     let mut nodes: Vec<DmNode> = Vec::with_capacity(count);
-    let mut paths: Vec<u8> = Vec::with_capacity(count * 48);
+    let mut paths: Vec<u8> = Vec::with_capacity(src_paths.len());
     for &orig in &order {
-        let r = &rows[orig as usize];
+        let bytes = path_of(orig as usize);
         let path_offset = paths.len() as u64;
-        paths.extend_from_slice(r.path.as_bytes());
-        let path_len = r.path.len() as u32;
-        let mut flags = 0u32;
-        if r.is_dir {
-            flags |= FLAG_DIR;
-        }
+        paths.extend_from_slice(bytes);
+        let mut flags = src[orig as usize].flags & FLAG_DIR;
         if orig == 0 {
             flags |= FLAG_ROOT;
         }
-        let first_child = if child_total[orig as usize] > 0 {
-            final_of[kids[offset[orig as usize] as usize] as usize] as i32
+        let oi = orig as usize;
+        let first_child = if child_total[oi] > 0 {
+            final_of[kids[offset[oi] as usize] as usize] as i32
         } else {
             -1
         };
-        let next_sibling = if next_sib[orig as usize] >= 0 {
-            final_of[next_sib[orig as usize] as usize] as i32
+        let next_sibling = if next_sib[oi] >= 0 {
+            final_of[next_sib[oi] as usize] as i32
         } else {
             -1
         };
         nodes.push(DmNode {
             path_offset,
-            path_len,
+            path_len: bytes.len() as u32,
             flags,
-            parent: if orig == 0 { -1 } else { final_of[parent[orig as usize] as usize] as i32 },
+            parent: if orig == 0 { -1 } else { final_of[parent[oi] as usize] as i32 },
             first_child,
             next_sibling,
-            depth: depth_of[orig as usize],
+            depth: depth_of[oi],
             reserved: 0,
-            size: total_size[orig as usize],
-            disk: total_disk[orig as usize],
-            file_count: file_count[orig as usize],
-            dir_count: dir_count[orig as usize],
+            size: total_size[oi],
+            disk: total_disk[oi],
+            file_count: file_count[oi],
+            dir_count: dir_count[oi],
         });
     }
     let total_dirs = nodes.iter().filter(|n| n.flags & FLAG_DIR != 0).count() as u64;
     let total_files = count as u64 - total_dirs;
     let total_logical = total_size[0];
-    let total_disk = total_disk[0];
-    (ScanOutput { nodes, paths }, total_dirs, total_files, total_logical, total_disk)
+    let total_disk_all = total_disk[0];
+    (ScanOutput { nodes, paths }, total_dirs, total_files, total_logical, total_disk_all)
 }
 
 fn run_scan(handle: Arc<DmHandle>, root: String, n_threads: usize) {
@@ -528,23 +556,19 @@ fn run_scan(handle: Arc<DmHandle>, root: String, n_threads: usize) {
 
     {
         let mut st = shared.state.lock().unwrap();
-        st.queue.push_back(root.clone());
+        st.queue.push_back(Job { path: root.clone(), node: 0, depth: 0 });
         st.pending = 1;
     }
-    shared.dirs.store(1, Ordering::Relaxed); // root itself
+    shared.dirs.store(1, Ordering::Relaxed);
 
     let mut handles = Vec::with_capacity(n_threads);
     for _ in 0..n_threads {
         let sh = shared.clone();
         handles.push(thread::spawn(move || worker(sh, cluster)));
     }
-    let mut all_rows: Vec<Row> = Vec::new();
     for h in handles {
-        match h.join() {
-            Ok(mut r) => all_rows.append(&mut r),
-            Err(_) => {
-                handle.shared.errors.fetch_add(1, Ordering::Relaxed);
-            }
+        if h.join().is_err() {
+            handle.shared.errors.fetch_add(1, Ordering::Relaxed);
         }
     }
     let scan_ns = t0.elapsed().as_nanos() as u64;
@@ -556,7 +580,8 @@ fn run_scan(handle: Arc<DmHandle>, root: String, n_threads: usize) {
     }
 
     let tb = Instant::now();
-    let (output, dirs, files, logical, disk) = build_tree(all_rows, &root);
+    let live = std::mem::take(&mut *shared.live.lock().unwrap());
+    let (output, dirs, files, logical, disk) = build_tree(live);
     let build_ns = tb.elapsed().as_nanos() as u64;
     handle.build_ns.store(build_ns, Ordering::Release);
     {
@@ -572,7 +597,7 @@ fn run_scan(handle: Arc<DmHandle>, root: String, n_threads: usize) {
 
 #[no_mangle]
 pub unsafe extern "C" fn dm_version() -> u32 {
-    10000
+    10001
 }
 
 #[no_mangle]
@@ -600,14 +625,34 @@ pub unsafe extern "C" fn dm_scan_start(
     }
     .clamp(1, 64);
 
-    // Validate root directory.
     let valid = std::fs::metadata(&root).map(|m| m.is_dir()).unwrap_or(false);
     let cluster = if valid { cluster_size(&root) } else { 4096 };
+
+    let mut live = LiveState::default();
+    if valid {
+        let root_bytes = root.as_bytes();
+        live.paths.extend_from_slice(root_bytes);
+        live.nodes.push(DmNode {
+            path_offset: 0,
+            path_len: root_bytes.len() as u32,
+            flags: FLAG_DIR | FLAG_ROOT,
+            parent: -1,
+            first_child: -1,
+            next_sibling: -1,
+            depth: 0,
+            reserved: 0,
+            size: 0,
+            disk: 0,
+            file_count: 0,
+            dir_count: 0,
+        });
+    }
 
     let shared = Arc::new(ScanShared {
         state: Mutex::new(QueueState { queue: VecDeque::new(), pending: 0 }),
         cv: Condvar::new(),
         cancelled: AtomicBool::new(false),
+        live: Mutex::new(live),
         dirs: AtomicU64::new(0),
         files: AtomicU64::new(0),
         logical: AtomicU64::new(0),
@@ -623,6 +668,8 @@ pub unsafe extern "C" fn dm_scan_start(
         build_ns: AtomicU64::new(0),
         cluster,
         output: Mutex::new(None),
+        delta_nodes: Mutex::new(Vec::new()),
+        delta_paths: Mutex::new(Vec::new()),
         stats: Mutex::new((0, 0, 0, 0)),
     });
     if !valid {
@@ -660,6 +707,60 @@ pub unsafe extern "C" fn dm_progress(h: *mut DmHandle, out: *mut DmProgress) -> 
         error_code: h.error_code.load(Ordering::Acquire),
     };
     state
+}
+
+/// Returns nodes appended since `since` (node count already consumed by the caller).
+/// `path_offset` values are absolute offsets into the cumulative path stream; the caller
+/// appends `paths_ptr[0..paths_len]` to its own path buffer, so offsets stay valid.
+#[no_mangle]
+pub unsafe extern "C" fn dm_live_poll(
+    h: *mut DmHandle,
+    since: u64,
+    out: *mut DmDelta,
+) -> i32 {
+    if h.is_null() || out.is_null() {
+        return 0;
+    }
+    let h = &*h;
+    let live = match h.shared.live.lock() {
+        Ok(g) => g,
+        Err(_) => return 0,
+    };
+    let total = live.nodes.len() as u64;
+    if since > total {
+        return 0;
+    }
+    let start = since as usize;
+    let new_count = total - since;
+    let path_start = if start < total as usize {
+        live.nodes[start].path_offset as usize
+    } else {
+        live.paths.len()
+    };
+    let mut dn = match h.delta_nodes.lock() {
+        Ok(g) => g,
+        Err(_) => return 0,
+    };
+    let mut dp = match h.delta_paths.lock() {
+        Ok(g) => g,
+        Err(_) => return 0,
+    };
+    dn.clear();
+    if new_count > 0 {
+        dn.extend_from_slice(&live.nodes[start..]);
+    }
+    dp.clear();
+    if path_start < live.paths.len() {
+        dp.extend_from_slice(&live.paths[path_start..]);
+    }
+    *out = DmDelta {
+        nodes_ptr: dn.as_ptr(),
+        node_count: new_count,
+        paths_ptr: dp.as_ptr(),
+        paths_len: dp.len() as u64,
+        total_nodes: total,
+    };
+    1
 }
 
 #[no_mangle]

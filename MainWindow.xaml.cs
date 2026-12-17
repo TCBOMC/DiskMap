@@ -29,6 +29,7 @@ public sealed partial class MainWindow : Window
     private readonly TreemapLayout _layout = new();
     private ScanSession _session;
     private ScanResult _result;
+    private LiveScanData _live;
     private ScanView _view;
     private FilterSpec _filter = FilterSpec.Empty;
     private Stopwatch _wallWatch;
@@ -39,6 +40,7 @@ public sealed partial class MainWindow : Window
     private readonly List<int> _crumbNodes = new();
     private int _selectedNode = -1;
     private uint _scanThreads;
+    private int _refreshFps;
     private bool _initialized;
     private bool _syncingDrive;
 
@@ -49,13 +51,14 @@ public sealed partial class MainWindow : Window
         RootGrid.RequestedTheme = _settings.Theme == 1 ? ElementTheme.Light
             : _settings.Theme == 2 ? ElementTheme.Dark : ElementTheme.Default;
         _scanThreads = (uint)Math.Clamp(_settings.Threads, 0, 64);
+        _refreshFps = Math.Clamp(_settings.RefreshFps <= 0 ? 10 : _settings.RefreshFps, 1, 60);
         _palette = TreemapPalette.Create(IsDarkTheme());
         ConfigureWindow();
         SetupDrives();
         UpdateLegend();
         UpdateThreadMenuChecks();
+        UpdateFpsMenuChecks();
         UpdateThemeMenuChecks();
-        UpdateSummaryEmpty();
 
         RootGrid.ActualThemeChanged += RootGrid_ActualThemeChanged;
         RootGrid.Loaded += RootGrid_Loaded;
@@ -68,7 +71,13 @@ public sealed partial class MainWindow : Window
 
         PathBox.Text = string.IsNullOrWhiteSpace(_settings.LastPath) ? DefaultPath() : _settings.LastPath;
         FilterBox.Text = _settings.LastFilter ?? string.Empty;
-        StatusRight.Text = _scanThreads == 0 ? "线程 自动" : $"线程 {_scanThreads}";
+        StatusRight.Text = ThreadStatusText();
+    }
+
+    private string ThreadStatusText()
+    {
+        string t = _scanThreads == 0 ? "线程 自动" : $"线程 {_scanThreads}";
+        return _scanning || _viewRoot == 0 ? $"{t} · {_refreshFps} fps" : t;
     }
 
     private void ConfigureWindow()
@@ -332,7 +341,7 @@ public sealed partial class MainWindow : Window
 
     private void FilterBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        if (_view == null) return;
+        if (_view == null || _scanning) return;
         _filterTimer.Stop();
         _filterTimer.Start();
     }
@@ -355,7 +364,7 @@ public sealed partial class MainWindow : Window
     private void ApplyFilterNow()
     {
         _filterTimer.Stop();
-        if (_view == null || _scanning) return;
+        if (_view == null || _scanning || _view.Count == 0) return;
         var spec = FilterSpec.Parse(FilterBox.Text ?? string.Empty);
         if (spec.Expression == _filter.Expression) return;
         _filter = spec;
@@ -366,12 +375,14 @@ public sealed partial class MainWindow : Window
             _navBack.Clear();
         }
         if (_selectedNode >= 0 && (_selectedNode >= _view.Count || _view.Excluded[_selectedNode] != 0))
+        {
             _selectedNode = -1;
+            DetailsPane.Visibility = Visibility.Collapsed;
+        }
         RebuildLayout();
         UpdateBreadcrumb();
         UpdateNavButtons();
-        if (_selectedNode >= 0) SelectNode(_selectedNode);
-        else ShowSummaryPanel();
+        if (_selectedNode >= 0) FillItemDetails(_selectedNode);
         UpdateStatusAfterScan();
         _settings.LastFilter = FilterBox.Text ?? string.Empty;
         _settings.Save();
@@ -429,8 +440,19 @@ public sealed partial class MainWindow : Window
         _session = session;
         _scanning = true;
         _wallWatch = Stopwatch.StartNew();
+        _live = new LiveScanData();
+        _filter = FilterSpec.Parse(FilterBox.Text ?? string.Empty);
+        _view = new ScanView();
+        _view.BeginLive(_live, _filter, 1024);
+        _viewRoot = 0;
+        _navBack.Clear();
+        _crumbNodes.Clear();
+        _selectedNode = -1;
+        _hoverBoxIndex = -1;
+        PathBar.ItemsSource = null;
+        DetailsPane.Visibility = Visibility.Collapsed;
         SetScanningUi(true, root);
-        _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
+        _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1000.0 / _refreshFps) };
         _pollTimer.Tick += PollTimer_Tick;
         _pollTimer.Start();
     }
@@ -442,6 +464,11 @@ public sealed partial class MainWindow : Window
             _result.Dispose();
             _result = null;
         }
+        if (_live != null)
+        {
+            _live.Dispose();
+            _live = null;
+        }
         _view = null;
         _layout.Boxes.Clear();
         _viewRoot = 0;
@@ -449,10 +476,39 @@ public sealed partial class MainWindow : Window
         _crumbNodes.Clear();
         _selectedNode = -1;
         _hoverBoxIndex = -1;
+        _filter = FilterSpec.Empty;
         PathBar.ItemsSource = null;
-        SummaryContent.Visibility = Visibility.Visible;
-        ItemContent.Visibility = Visibility.Collapsed;
-        UpdateSummaryEmpty();
+        DetailsPane.Visibility = Visibility.Collapsed;
+    }
+
+    private void AbortScanState(string status)
+    {
+        if (_session != null)
+        {
+            _session.Dispose();
+            _session = null;
+        }
+        if (_live != null)
+        {
+            _live.Dispose();
+            _live = null;
+        }
+        _view = null;
+        _result = null;
+        _layout.Boxes.Clear();
+        _viewRoot = 0;
+        _navBack.Clear();
+        _crumbNodes.Clear();
+        _selectedNode = -1;
+        _hoverBoxIndex = -1;
+        PathBar.ItemsSource = null;
+        DetailsPane.Visibility = Visibility.Collapsed;
+        _scanning = false;
+        SetScanningUi(false, null);
+        EmptyState.Visibility = Visibility.Visible;
+        StatusText.Text = status;
+        StatusRight.Text = ThreadStatusText();
+        TreemapCanvas.Invalidate();
     }
 
     private void SetScanningUi(bool scanning, string root)
@@ -464,15 +520,11 @@ public sealed partial class MainWindow : Window
         PathBox.IsEnabled = !scanning;
         BrowseButton.IsEnabled = !scanning;
         FilterBox.IsEnabled = !scanning;
-        SettingsButton.IsEnabled = !scanning;
-        ScanOverlay.Visibility = scanning ? Visibility.Visible : Visibility.Collapsed;
         if (scanning)
         {
             EmptyState.Visibility = Visibility.Collapsed;
-            ScanTitle.Text = $"正在扫描 {root}";
-            ScanStats.Text = "正在准备...";
             StatusText.Text = $"正在扫描 {root} ...";
-            StatusRight.Text = _scanThreads == 0 ? "线程 自动" : $"线程 {_scanThreads}";
+            StatusRight.Text = ThreadStatusText();
             BackButton.IsEnabled = false;
             UpButton.IsEnabled = false;
             HomeButton.IsEnabled = false;
@@ -494,13 +546,7 @@ public sealed partial class MainWindow : Window
         {
             StopPolling();
             CrashLog.Write("PollTimer_Tick", ex);
-            _scanning = false;
-            if (_session != null)
-            {
-                _session.Dispose();
-                _session = null;
-            }
-            SetScanningUi(false, null);
+            AbortScanState("扫描失败");
             ShowMessage("扫描后处理失败", ex.Message, InfoBarSeverity.Error);
         }
     }
@@ -521,52 +567,67 @@ public sealed partial class MainWindow : Window
         catch
         {
             StopPolling();
-            _session?.Dispose();
-            _session = null;
-            _scanning = false;
-            SetScanningUi(false, null);
+            AbortScanState("就绪");
             return;
         }
         if (p.State == DmNative.StateRunning)
         {
-            ScanStats.Text = $"文件夹 {Fmt.Count(p.Dirs)} · 文件 {Fmt.Count(p.Files)} · 占用 {Fmt.Human(p.Disk)}\n{p.ElapsedMs / 1000.0:0.0} 秒";
-            StatusText.Text = $"正在扫描 {currentRoot} · 文件夹 {Fmt.Count(p.Dirs)} · 文件 {Fmt.Count(p.Files)} · {Fmt.Human(p.Disk)}";
+            if (_live != null && _view != null && _session.RefreshLive(_live) && _live.Count > _view.Count)
+            {
+                _view.SyncLive();
+                if (_view.Count > 0)
+                {
+                    if (_viewRoot >= _view.Count || _view.Excluded[_viewRoot] != 0)
+                    {
+                        _viewRoot = 0;
+                        _navBack.Clear();
+                    }
+                    if (_selectedNode >= _view.Count || (_selectedNode >= 0 && _view.Excluded[_selectedNode] != 0))
+                    {
+                        _selectedNode = -1;
+                        DetailsPane.Visibility = Visibility.Collapsed;
+                    }
+                    RebuildLayout();
+                    UpdateBreadcrumb();
+                    UpdateNavButtons();
+                    if (_selectedNode >= 0) FillItemDetails(_selectedNode);
+                    UpdateStatusRightView();
+                }
+            }
+            StatusText.Text = $"正在扫描 {currentRoot} · 文件夹 {Fmt.Count(p.Dirs)} · 文件 {Fmt.Count(p.Files)} · 占用 {Fmt.Human(p.Disk)} · {p.ElapsedMs / 1000.0:0.0} 秒";
             return;
         }
         StopPolling();
         _wallWatch?.Stop();
         if (p.State == DmNative.StateCancelled)
         {
-            _session.Dispose();
-            _session = null;
-            _scanning = false;
-            SetScanningUi(false, null);
-            EmptyState.Visibility = Visibility.Visible;
-            StatusText.Text = "已取消扫描";
-            StatusRight.Text = _scanThreads == 0 ? "线程 自动" : $"线程 {_scanThreads}";
+            AbortScanState("已取消扫描");
             return;
         }
         if (p.State == DmNative.StateError)
         {
-            _session.Dispose();
-            _session = null;
-            _scanning = false;
-            SetScanningUi(false, null);
-            EmptyState.Visibility = Visibility.Visible;
+            AbortScanState("就绪");
             ShowMessage("扫描失败", p.ErrorCode == 1 ? "路径无效或不是文件夹：" + currentRoot : "扫描线程启动失败。", InfoBarSeverity.Error);
             return;
         }
+
+        string keepRootPath = _view != null && _view.Count > 0 && _viewRoot >= 0 && _viewRoot < _view.Count ? _view.Data.GetPath(_viewRoot) : null;
+        bool hadSelection = _view != null && _selectedNode >= 0 && _selectedNode < _view.Count;
+        string keepSelPath = hadSelection ? _view.Data.GetPath(_selectedNode) : null;
 
         ScanResult result = _session.TakeResult();
         _session.Dispose();
         _session = null;
         if (result == null)
         {
-            _scanning = false;
-            SetScanningUi(false, null);
-            EmptyState.Visibility = Visibility.Visible;
+            AbortScanState("扫描失败");
             ShowMessage("扫描失败", "无法读取扫描结果。", InfoBarSeverity.Error);
             return;
+        }
+        if (_live != null)
+        {
+            _live.Dispose();
+            _live = null;
         }
         _result = result;
         _wallMs = _wallWatch != null ? _wallWatch.Elapsed.TotalMilliseconds : 0;
@@ -575,17 +636,29 @@ public sealed partial class MainWindow : Window
         _filter = FilterSpec.Parse(FilterBox.Text ?? string.Empty);
         if (!_filter.IsEmpty) _view.ApplyFilter(_filter);
         _viewRoot = 0;
-        _navBack.Clear();
+        if (!string.IsNullOrEmpty(keepRootPath))
+        {
+            int mapped = result.FindNodeByPath(keepRootPath);
+            if (mapped > 0 && mapped < _view.Count && (_filter.IsEmpty || _view.Excluded[mapped] == 0)) _viewRoot = mapped;
+        }
         _selectedNode = -1;
+        if (hadSelection && !string.IsNullOrEmpty(keepSelPath))
+        {
+            int m = result.FindNodeByPath(keepSelPath);
+            if (m >= 0 && m < _view.Count && (_filter.IsEmpty || _view.Excluded[m] == 0)) _selectedNode = m;
+        }
+        _navBack.Clear();
         _hoverBoxIndex = -1;
         SetScanningUi(false, null);
-        EmptyState.Visibility = Visibility.Collapsed;
         RebuildLayout();
         UpdateBreadcrumb();
         UpdateNavButtons();
-        UpdateSummaryDetails();
-        SummaryContent.Visibility = Visibility.Visible;
-        ItemContent.Visibility = Visibility.Collapsed;
+        if (_selectedNode >= 0 && DetailsPane.Visibility == Visibility.Visible) FillItemDetails(_selectedNode);
+        else
+        {
+            _selectedNode = -1;
+            DetailsPane.Visibility = Visibility.Collapsed;
+        }
         UpdateStatusAfterScan();
         _settings.LastFilter = FilterBox.Text ?? string.Empty;
         _settings.Save();
@@ -630,10 +703,10 @@ public sealed partial class MainWindow : Window
         if (pushBack) _navBack.Add(_viewRoot);
         _viewRoot = node;
         _selectedNode = -1;
+        DetailsPane.Visibility = Visibility.Collapsed;
         RebuildLayout();
         UpdateBreadcrumb();
         UpdateNavButtons();
-        ShowSummaryPanel();
         UpdateStatusRightView();
     }
 
@@ -642,18 +715,19 @@ public sealed partial class MainWindow : Window
         if (_navBack.Count == 0 || _view == null) return;
         int prev = _navBack[^1];
         _navBack.RemoveAt(_navBack.Count - 1);
+        if (prev < 0 || prev >= _view.Count) return;
         _viewRoot = prev;
         _selectedNode = -1;
+        DetailsPane.Visibility = Visibility.Collapsed;
         RebuildLayout();
         UpdateBreadcrumb();
         UpdateNavButtons();
-        ShowSummaryPanel();
         UpdateStatusRightView();
     }
 
     private void GoUp()
     {
-        if (_view == null || _viewRoot == 0) return;
+        if (_view == null || _viewRoot == 0 || _view.Count == 0) return;
         int parent = _view.Data.GetNode(_viewRoot).Parent;
         if (parent >= 0) NavigateTo(parent, true);
     }
@@ -669,7 +743,7 @@ public sealed partial class MainWindow : Window
 
     private void UpdateNavButtons()
     {
-        bool hasData = _view != null && !_scanning;
+        bool hasData = _view != null && _view.Count > 0;
         BackButton.IsEnabled = hasData && _navBack.Count > 0;
         UpButton.IsEnabled = hasData && _viewRoot != 0;
         HomeButton.IsEnabled = hasData && _viewRoot != 0;
@@ -677,16 +751,16 @@ public sealed partial class MainWindow : Window
 
     private void UpdateStatusRightView()
     {
-        if (_view == null) return;
-        if (_viewRoot != 0)
+        if (_view == null || _view.Count == 0) return;
+        if (_viewRoot != 0 && _viewRoot < _view.Count)
             StatusRight.Text = $"当前视图：{_view.Data.GetName(_viewRoot)}（占根目录 {Fmt.Percent(_view.Disk[_viewRoot], _view.Disk[0])}）";
         else
-            StatusRight.Text = _scanThreads == 0 ? "线程 自动" : $"线程 {_scanThreads}";
+            StatusRight.Text = ThreadStatusText();
     }
 
     private void UpdateBreadcrumb()
     {
-        if (_view == null)
+        if (_view == null || _view.Count == 0 || _viewRoot < 0 || _viewRoot >= _view.Count)
         {
             PathBar.ItemsSource = null;
             _crumbNodes.Clear();
@@ -698,6 +772,7 @@ public sealed partial class MainWindow : Window
         while (cur >= 0 && guard++ < 4096)
         {
             chain.Add(cur);
+            if (cur == 0) break;
             cur = _view.Data.GetNode(cur).Parent;
         }
         chain.Reverse();
@@ -717,40 +792,10 @@ public sealed partial class MainWindow : Window
         if (idx >= 0 && idx < _crumbNodes.Count) NavigateTo(_crumbNodes[idx], true);
     }
 
-    private void UpdateSummaryEmpty()
+    private void HideDetailsPane()
     {
-        SummaryRoot.Text = "尚未扫描";
-        SumDisk.Text = "—";
-        SumLogical.Text = "—";
-        SumDirs.Text = "—";
-        SumFiles.Text = "—";
-        SumTime.Text = "—";
-        SumFilter.Text = "无";
-    }
-
-    private void UpdateSummaryDetails()
-    {
-        if (_result == null || _view == null)
-        {
-            UpdateSummaryEmpty();
-            return;
-        }
-        SummaryRoot.Text = _result.RootPath;
-        SumDisk.Text = $"{Fmt.Human(_view.TotalDisk)}（{Fmt.Count(_view.TotalDisk)} B）";
-        SumLogical.Text = $"{Fmt.Human(_view.TotalSize)}（{Fmt.Count(_view.TotalSize)} B）";
-        SumDirs.Text = Fmt.Count(_result.Info.TotalDirs);
-        SumFiles.Text = _view.IsFiltered
-            ? $"{Fmt.Count(_view.TotalFiles)} / {Fmt.Count(_result.Info.TotalFiles)}"
-            : Fmt.Count(_result.Info.TotalFiles);
-        SumTime.Text = $"{_wallMs / 1000.0:0.00} 秒";
-        SumFilter.Text = _view.IsFiltered ? _filter.Expression : "无";
-    }
-
-    private void ShowSummaryPanel()
-    {
-        SummaryContent.Visibility = Visibility.Visible;
-        ItemContent.Visibility = Visibility.Collapsed;
-        UpdateSummaryDetails();
+        _selectedNode = -1;
+        DetailsPane.Visibility = Visibility.Collapsed;
         TreemapCanvas.Invalidate();
     }
 
@@ -758,11 +803,18 @@ public sealed partial class MainWindow : Window
     {
         if (_view == null || node < 0 || node >= _view.Count)
         {
-            _selectedNode = -1;
-            ShowSummaryPanel();
+            HideDetailsPane();
             return;
         }
         _selectedNode = node;
+        DetailsPane.Visibility = Visibility.Visible;
+        FillItemDetails(node);
+        TreemapCanvas.Invalidate();
+    }
+
+    private void FillItemDetails(int node)
+    {
+        if (_view == null || node < 0 || node >= _view.Count) return;
         var n = _view.Data.GetNode(node);
         bool isDir = n.IsDir;
         string name = _view.Data.GetName(node);
@@ -781,7 +833,7 @@ public sealed partial class MainWindow : Window
             string ext = dot >= 0 && dot < name.Length - 1 ? name[(dot + 1)..].ToUpperInvariant() : "无扩展名";
             ItemKind.Text = $"文件 · {FileCategories.DisplayName(cat)} · {ext}";
             int parent = n.Parent;
-            string parentName = parent >= 0 ? _view.Data.GetName(parent) : string.Empty;
+            string parentName = parent >= 0 && parent < _view.Count ? _view.Data.GetName(parent) : string.Empty;
             ItemExtra.Text = $"位于 {parentName} · 实际分配 {Fmt.Count(_view.Disk[node])} 字节";
             OpenItemText.Text = "在资源管理器中显示";
             ZoomItemButton.Visibility = Visibility.Collapsed;
@@ -795,9 +847,6 @@ public sealed partial class MainWindow : Window
         ItemShare.Text = Fmt.Percent(_view.Disk[node], viewTotal);
         ItemShareRoot.Text = Fmt.Percent(_view.Disk[node], rootTotal);
         ItemShareBar.Value = viewTotal > 0 ? Math.Min(100.0, _view.Disk[node] * 100.0 / viewTotal) : 0;
-        SummaryContent.Visibility = Visibility.Collapsed;
-        ItemContent.Visibility = Visibility.Visible;
-        TreemapCanvas.Invalidate();
     }
 
     private void UpdateStatusAfterScan()
@@ -811,7 +860,7 @@ public sealed partial class MainWindow : Window
 
     private void OpenSelectedInExplorer()
     {
-        if (_view == null || _selectedNode < 0) return;
+        if (_view == null || _selectedNode < 0 || _selectedNode >= _view.Count) return;
         string path = _view.Data.GetPath(_selectedNode);
         bool isDir = _view.Data.GetNode(_selectedNode).IsDir;
         try
@@ -828,7 +877,7 @@ public sealed partial class MainWindow : Window
 
     private void CopySelectedPath()
     {
-        if (_view == null || _selectedNode < 0) return;
+        if (_view == null || _selectedNode < 0 || _selectedNode >= _view.Count) return;
         try
         {
             var dp = new DataPackage();
@@ -846,7 +895,7 @@ public sealed partial class MainWindow : Window
 
     private void ZoomItemButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_selectedNode >= 0 && _view != null && _view.Data.GetNode(_selectedNode).IsDir)
+        if (_selectedNode >= 0 && _view != null && _selectedNode < _view.Count && _view.Data.GetNode(_selectedNode).IsDir)
             NavigateTo(_selectedNode, true);
     }
 
@@ -860,6 +909,17 @@ public sealed partial class MainWindow : Window
         Thread8Item.IsChecked = t == 8;
         Thread16Item.IsChecked = t == 16;
         Thread32Item.IsChecked = t == 32;
+    }
+
+    private void UpdateFpsMenuChecks()
+    {
+        Fps1Item.IsChecked = _refreshFps == 1;
+        Fps5Item.IsChecked = _refreshFps == 5;
+        Fps10Item.IsChecked = _refreshFps == 10;
+        Fps15Item.IsChecked = _refreshFps == 15;
+        Fps20Item.IsChecked = _refreshFps == 20;
+        Fps30Item.IsChecked = _refreshFps == 30;
+        Fps60Item.IsChecked = _refreshFps == 60;
     }
 
     private void UpdateThemeMenuChecks()
@@ -893,7 +953,22 @@ public sealed partial class MainWindow : Window
             _scanThreads = (uint)_settings.Threads;
             _settings.Save();
             UpdateThreadMenuChecks();
-            if (!_scanning) UpdateStatusRightView();
+            if (_scanning) StatusRight.Text = ThreadStatusText();
+            else UpdateStatusRightView();
+        }
+    }
+
+    private void FpsItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement fe && int.TryParse(fe.Tag?.ToString(), out int fps))
+        {
+            _refreshFps = Math.Clamp(fps <= 0 ? 10 : fps, 1, 60);
+            _settings.RefreshFps = _refreshFps;
+            _settings.Save();
+            UpdateFpsMenuChecks();
+            if (_pollTimer != null) _pollTimer.Interval = TimeSpan.FromMilliseconds(1000.0 / _refreshFps);
+            if (_scanning) StatusRight.Text = ThreadStatusText();
+            else UpdateStatusRightView();
         }
     }
 
@@ -942,8 +1017,8 @@ public sealed partial class MainWindow : Window
         var dialog = new ContentDialog
         {
             XamlRoot = RootGrid.XamlRoot,
-            Title = "关于 DiskMap 1.0.0",
-            Content = "极速磁盘空间分析工具\n\n· 扫描核心：Rust 多线程 FindFirstFileExW，稀疏/压缩文件按实际占用统计\n· 界面：WinUI 3 (Fluent Design) + Win2D 矩形树图\n\n命令行用法（同一可执行文件）：\nDiskMap.exe scan <路径> [--out report.tsv] [--filter 表达式] [--threads N] [--top N] [--json file] [--csv file]\n\n双击文件夹方块放大查看；右键方块打开资源管理器或复制路径。",
+            Title = "关于 DiskMap 1.1.0",
+            Content = "极速磁盘空间分析工具\n\n· 扫描核心：Rust 多线程 FindFirstFileExW，稀疏/压缩文件按实际占用统计\n· 扫描过程中按已扫描内容实时重排矩形树图（刷新率可在设置中调整，默认 10 fps）\n· 界面：WinUI 3 (Fluent Design) + Win2D 矩形树图\n\n命令行用法（同一可执行文件）：\nDiskMap.exe scan <路径> [--out report.tsv] [--filter 表达式] [--threads N] [--top N] [--json file] [--csv file]\n\n双击文件夹方块放大查看；右键方块打开资源管理器或复制路径。",
             CloseButtonText = "关闭",
             DefaultButton = ContentDialogButton.Close,
         };
@@ -962,6 +1037,11 @@ public sealed partial class MainWindow : Window
                 _session.Cancel();
                 _session.Dispose();
                 _session = null;
+            }
+            if (_live != null)
+            {
+                _live.Dispose();
+                _live = null;
             }
             if (_result != null)
             {

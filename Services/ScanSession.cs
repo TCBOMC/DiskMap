@@ -49,6 +49,14 @@ public sealed class ScanSession : IDisposable
         return p;
     }
 
+    public bool RefreshLive(LiveScanData live)
+    {
+        if (_handle == IntPtr.Zero || live == null) return false;
+        if (DmNative.dm_live_poll(_handle, (ulong)live.Count, out var delta) == 0) return false;
+        live.AppendDelta(ref delta);
+        return true;
+    }
+
     /// <summary>Returns the finished result (transferring handle ownership) or null if not ready.</summary>
     public ScanResult TakeResult()
     {

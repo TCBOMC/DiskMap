@@ -4,13 +4,14 @@ using System.Text;
 namespace DiskMap.Services;
 
 /// <summary>Owns a finished native scan result. Valid until Dispose().</summary>
-public sealed unsafe class ScanResult : IDisposable
+public sealed unsafe class ScanResult : IScanData, IDisposable
 {
     private IntPtr _handle;
     private readonly DmNode* _nodes;
     private readonly byte* _paths;
 
     public int Count { get; }
+    public DmNode* NodePtr => _nodes;
     public DmResult Info { get; }
     public string RootPath { get; }
     public string RootName { get; }
@@ -36,12 +37,37 @@ public sealed unsafe class ScanResult : IDisposable
         }
     }
 
-    public DmNode* NodePtr => _nodes;
-
     public ref readonly DmNode GetNode(int index)
     {
         if ((uint)index >= (uint)Count) throw new ArgumentOutOfRangeException(nameof(index));
         return ref _nodes[index];
+    }
+
+    /// <summary>Resolves a full path in the finished tree by walking sorted child links.</summary>
+    public int FindNodeByPath(string path)
+    {
+        if (Count == 0 || string.IsNullOrEmpty(path)) return 0;
+        string rootPath = RootPath;
+        if (string.Equals(path, rootPath, StringComparison.OrdinalIgnoreCase)) return 0;
+        string prefix = rootPath.EndsWith('\\') ? rootPath : rootPath + "\\";
+        if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return 0;
+        string[] parts = path[prefix.Length..].Split('\\', StringSplitOptions.RemoveEmptyEntries);
+        int cur = 0;
+        foreach (string part in parts)
+        {
+            int found = -1;
+            for (int c = _nodes[cur].FirstChild; c >= 0; c = _nodes[c].NextSibling)
+            {
+                if (string.Equals(GetName(c), part, StringComparison.OrdinalIgnoreCase))
+                {
+                    found = c;
+                    break;
+                }
+            }
+            if (found < 0) return 0;
+            cur = found;
+        }
+        return cur;
     }
 
     public string GetPath(int index)
