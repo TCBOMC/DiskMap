@@ -1,0 +1,54 @@
+using System;
+using System.IO;
+using System.Text.Json;
+
+namespace DiskMap.Models;
+
+public sealed class AppSettings
+{
+    public string LastPath { get; set; } = string.Empty;
+    public string LastFilter { get; set; } = string.Empty;
+    public int Threads { get; set; } = 0; // 0 = auto
+    public int Theme { get; set; } = 0;   // 0 = system, 1 = light, 2 = dark
+
+    private static string SettingsDir =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DiskMap");
+
+    private static string SettingsPath => Path.Combine(SettingsDir, "settings.json");
+
+    public static AppSettings Load()
+    {
+        try
+        {
+            if (File.Exists(SettingsPath))
+            {
+                var s = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(SettingsPath));
+                if (s != null)
+                {
+                    s.Threads = Math.Clamp(s.Threads, 0, 64);
+                    s.Theme = Math.Clamp(s.Theme, 0, 2);
+                    return s;
+                }
+            }
+        }
+        catch
+        {
+            // ignore corrupt settings
+        }
+        return new AppSettings();
+    }
+
+    public void Save()
+    {
+        try
+        {
+            Directory.CreateDirectory(SettingsDir);
+            File.WriteAllText(SettingsPath, JsonSerializer.Serialize(this,
+                new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch
+        {
+            // ignore save failures
+        }
+    }
+}

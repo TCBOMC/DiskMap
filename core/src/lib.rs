@@ -1,0 +1,722 @@
+// DiskMap core: multithreaded full-volume scanner + tree builder (Windows, std-only).
+//
+// FFI entry points are consumed by the C# CLI / WinUI 3 front-end.
+// Scan semantics match fastscan.rs: FindFirstFileExW(FIND_EX_INFO_BASIC + LARGE_FETCH),
+// reparse points skipped, sparse/compressed files sized via GetCompressedFileSizeW,
+// cluster-rounded allocation, zero-byte files count one cluster.
+
+use std::collections::{HashMap, VecDeque};
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
+use std::time::Instant;
+
+#[repr(C)]
+struct Win32FindDataW {
+    attributes: u32,
+    creation_time: [u32; 2],
+    last_access_time: [u32; 2],
+    last_write_time: [u32; 2],
+    size_high: u32,
+    size_low: u32,
+    reserved0: u32,
+    reserved1: u32,
+    file_name: [u16; 260],
+    alt_file_name: [u16; 14],
+}
+
+type Handle = *mut c_void;
+
+extern "system" {
+    fn FindFirstFileExW(
+        lp_file_name: *const u16,
+        info_level: u32,
+        find_data: *mut Win32FindDataW,
+        search_op: u32,
+        search_filter: *mut c_void,
+        flags: u32,
+    ) -> Handle;
+    fn FindNextFileW(h_find: Handle, find_data: *mut Win32FindDataW) -> i32;
+    fn FindClose(h_find: Handle) -> i32;
+    fn GetCompressedFileSizeW(file_name: *const u16, size_high: *mut u32) -> u32;
+    fn GetDiskFreeSpaceW(
+        root: *const u16,
+        sectors_per_cluster: *mut u32,
+        bytes_per_sector: *mut u32,
+        free_clusters: *mut u32,
+        total_clusters: *mut u32,
+    ) -> i32;
+}
+
+const INVALID_HANDLE: Handle = -1isize as Handle;
+const ATTR_DIRECTORY: u32 = 0x10;
+const ATTR_SPARSE: u32 = 0x200;
+const ATTR_REPARSE: u32 = 0x400;
+const ATTR_COMPRESSED: u32 = 0x800;
+
+const FIND_EX_INFO_BASIC: u32 = 1;
+const FIND_FIRST_EX_LARGE_FETCH: u32 = 2;
+
+const STATE_RUNNING: u32 = 0;
+const STATE_DONE: u32 = 1;
+const STATE_CANCELLED: u32 = 2;
+const STATE_ERROR: u32 = 3;
+
+const FLAG_DIR: u32 = 1;
+const FLAG_ROOT: u32 = 2;
+
+struct Row {
+    path: String,
+    size: u64,
+    disk: u64,
+    is_dir: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DmNode {
+    pub path_offset: u64,
+    pub path_len: u32,
+    pub flags: u32,
+    pub parent: i32,
+    pub first_child: i32,
+    pub next_sibling: i32,
+    pub depth: u16,
+    pub reserved: u16,
+    pub size: u64,
+    pub disk: u64,
+    pub file_count: u64,
+    pub dir_count: u64,
+}
+
+#[repr(C)]
+pub struct DmProgress {
+    pub dirs: u64,
+    pub files: u64,
+    pub logical: u64,
+    pub disk: u64,
+    pub errors: u64,
+    pub elapsed_ms: f64,
+    pub state: u32,
+    pub error_code: u32,
+}
+
+#[repr(C)]
+pub struct DmResult {
+    pub nodes_ptr: *const DmNode,
+    pub node_count: u64,
+    pub paths_ptr: *const u8,
+    pub paths_len: u64,
+    pub root_index: i32,
+    pub total_dirs: u64,
+    pub total_files: u64,
+    pub total_logical: u64,
+    pub total_disk: u64,
+    pub cluster_size: u64,
+    pub scan_ms: f64,
+    pub build_ms: f64,
+}
+
+struct QueueState {
+    queue: VecDeque<String>,
+    pending: usize,
+}
+
+struct ScanShared {
+    state: Mutex<QueueState>,
+    cv: Condvar,
+    cancelled: AtomicBool,
+    dirs: AtomicU64,
+    files: AtomicU64,
+    logical: AtomicU64,
+    disk: AtomicU64,
+    errors: AtomicU64,
+}
+
+struct ScanOutput {
+    nodes: Vec<DmNode>,
+    paths: Vec<u8>,
+}
+
+struct DmHandle {
+    shared: Arc<ScanShared>,
+    state: AtomicU32,
+    error_code: AtomicU32,
+    started: Instant,
+    scan_ns: AtomicU64,
+    build_ns: AtomicU64,
+    cluster: u64,
+    output: Mutex<Option<ScanOutput>>,
+    stats: Mutex<(u64, u64, u64, u64)>, // dirs, files, logical, disk final
+}
+
+fn to_wide(s: &str) -> Vec<u16> {
+    let mut v: Vec<u16> = s.encode_utf16().collect();
+    v.push(0);
+    v
+}
+
+fn normalize_root(input: &str) -> String {
+    let mut s = input.trim().replace('/', "\\");
+    while s.len() > 3 && s.ends_with('\\') {
+        s.pop();
+    }
+    if s.len() == 2 && s.as_bytes()[1] == b':' {
+        s.push('\\');
+    }
+    s
+}
+
+fn cluster_size(root: &str) -> u64 {
+    let w = to_wide(root);
+    let (mut spc, mut bps, mut free, mut total) = (0u32, 0u32, 0u32, 0u32);
+    unsafe {
+        if GetDiskFreeSpaceW(w.as_ptr(), &mut spc, &mut bps, &mut free, &mut total) != 0 {
+            let c = spc as u64 * bps as u64;
+            if c > 0 {
+                return c;
+            }
+        }
+    }
+    4096
+}
+
+fn compressed_size(path: &str) -> u64 {
+    let prefixed;
+    let target = if path.starts_with("\\\\?\\") {
+        path
+    } else {
+        prefixed = format!("\\\\?\\{}", path);
+        &prefixed
+    };
+    let w = to_wide(target);
+    let mut high = 0u32;
+    let low = unsafe { GetCompressedFileSizeW(w.as_ptr(), &mut high) };
+    if low == 0xFFFF_FFFF {
+        let err = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+        if err != 0 {
+            return u64::MAX;
+        }
+    }
+    ((high as u64) << 32) | low as u64
+}
+
+struct DirTotals {
+    dirs: u64,
+    files: u64,
+    logical: u64,
+    disk: u64,
+}
+
+fn scan_dir(
+    dir: &str,
+    cluster: u64,
+    rows: &mut Vec<Row>,
+    children: &mut Vec<String>,
+    cancelled: &AtomicBool,
+) -> DirTotals {
+    let mut totals = DirTotals { dirs: 0, files: 0, logical: 0, disk: 0 };
+    let mut pattern = String::with_capacity(dir.len() + 8);
+    if dir.len() + 3 > 248 {
+        pattern.push_str("\\\\?\\");
+    }
+    pattern.push_str(dir);
+    if !pattern.ends_with('\\') {
+        pattern.push('\\');
+    }
+    pattern.push('*');
+    let w = to_wide(&pattern);
+
+    let mut data: Win32FindDataW = unsafe { std::mem::zeroed() };
+    let h = unsafe {
+        FindFirstFileExW(
+            w.as_ptr(),
+            FIND_EX_INFO_BASIC,
+            &mut data,
+            0,
+            std::ptr::null_mut(),
+            FIND_FIRST_EX_LARGE_FETCH,
+        )
+    };
+    if h == INVALID_HANDLE {
+        return totals;
+    }
+
+    let root_len = dir.len();
+    let trailing_sep = dir.ends_with('\\');
+    let mut counter: u32 = 0;
+    loop {
+        if counter & 0x3FF == 0 && cancelled.load(Ordering::Relaxed) {
+            break;
+        }
+        counter = counter.wrapping_add(1);
+        let attrs = data.attributes;
+        let name_len = data.file_name.iter().position(|&c| c == 0).unwrap_or(0);
+        if name_len > 0 {
+            let name_slice = &data.file_name[..name_len];
+            let is_dot = name_len == 1 && name_slice[0] == b'.' as u16;
+            let is_dotdot =
+                name_len == 2 && name_slice[0] == b'.' as u16 && name_slice[1] == b'.' as u16;
+            if !is_dot && !is_dotdot && (attrs & ATTR_REPARSE) == 0 {
+                let name = String::from_utf16_lossy(name_slice);
+                let mut path = String::with_capacity(root_len + 1 + name.len());
+                path.push_str(dir);
+                if !trailing_sep {
+                    path.push('\\');
+                }
+                path.push_str(&name);
+                if attrs & ATTR_DIRECTORY != 0 {
+                    rows.push(Row { path: path.clone(), size: 0, disk: 0, is_dir: true });
+                    children.push(path);
+                    totals.dirs += 1;
+                } else {
+                    let size = ((data.size_high as u64) << 32) | data.size_low as u64;
+                    let disk = if attrs & (ATTR_SPARSE | ATTR_COMPRESSED) != 0 {
+                        let cs = compressed_size(&path);
+                        if cs != u64::MAX {
+                            cs
+                        } else if size == 0 {
+                            cluster
+                        } else {
+                            (size + cluster - 1) / cluster * cluster
+                        }
+                    } else if size == 0 {
+                        cluster
+                    } else {
+                        (size + cluster - 1) / cluster * cluster
+                    };
+                    rows.push(Row { path, size, disk, is_dir: false });
+                    totals.files += 1;
+                    totals.logical += size;
+                    totals.disk += disk;
+                }
+            }
+        }
+        let more = unsafe { FindNextFileW(h, &mut data) };
+        if more == 0 {
+            break;
+        }
+    }
+    unsafe {
+        FindClose(h);
+    }
+    totals
+}
+
+fn worker(sh: Arc<ScanShared>, cluster: u64) -> Vec<Row> {
+    let mut rows: Vec<Row> = Vec::with_capacity(4096);
+    let mut children: Vec<String> = Vec::with_capacity(64);
+    loop {
+        if sh.cancelled.load(Ordering::Relaxed) {
+            break;
+        }
+        let job = {
+            let mut st = sh.state.lock().unwrap();
+            loop {
+                if sh.cancelled.load(Ordering::Relaxed) {
+                    break None;
+                }
+                if let Some(d) = st.queue.pop_front() {
+                    break Some(d);
+                }
+                if st.pending == 0 {
+                    sh.cv.notify_all();
+                    break None;
+                }
+                st = sh.cv.wait(st).unwrap();
+            }
+        };
+        let dir = match job {
+            Some(d) => d,
+            None => break,
+        };
+        children.clear();
+        let t = scan_dir(&dir, cluster, &mut rows, &mut children, &sh.cancelled);
+        sh.dirs.fetch_add(t.dirs, Ordering::Relaxed);
+        sh.files.fetch_add(t.files, Ordering::Relaxed);
+        sh.logical.fetch_add(t.logical, Ordering::Relaxed);
+        sh.disk.fetch_add(t.disk, Ordering::Relaxed);
+        let pushed = children.len();
+        {
+            let mut st = sh.state.lock().unwrap();
+            for c in children.drain(..) {
+                st.queue.push_back(c);
+            }
+            st.pending += pushed;
+            st.pending -= 1;
+            if pushed > 0 {
+                sh.cv.notify_all();
+            } else if st.queue.is_empty() && st.pending == 0 {
+                sh.cv.notify_all();
+            }
+        }
+    }
+    rows
+}
+
+fn build_tree(mut rows: Vec<Row>, root: &str) -> (ScanOutput, u64, u64, u64, u64) {
+    // Root is always node 0.
+    rows.insert(0, Row { path: root.to_string(), size: 0, disk: 0, is_dir: true });
+    let count = rows.len();
+    let mut index: HashMap<&str, u32> = HashMap::with_capacity(count + count / 4);
+    for (i, r) in rows.iter().enumerate() {
+        index.insert(r.path.as_str(), i as u32);
+    }
+
+    let mut parent: Vec<i32> = vec![-1; count];
+    for i in 1..count {
+        let p = rows[i].path.as_str();
+        let b = p.as_bytes();
+        let mut end = p.len();
+        while end > 0 && b[end - 1] == b'\\' {
+            end -= 1;
+        }
+        if let Some(pos) = p[..end].rfind('\\') {
+            let lookup: &str = if pos == 2 && b.len() > 2 && b[1] == b':' {
+                &p[..3]
+            } else {
+                &p[..pos]
+            };
+            parent[i] = index.get(lookup).map(|&v| v as i32).unwrap_or(0);
+        } else {
+            parent[i] = 0;
+        }
+    }
+    drop(index);
+
+    let mut total_size: Vec<u64> = vec![0; count];
+    let mut total_disk: Vec<u64> = vec![0; count];
+    let mut file_count: Vec<u64> = vec![0; count];
+    let mut dir_count: Vec<u64> = vec![0; count];
+    for i in 1..count {
+        if rows[i].is_dir {
+            let mut p = parent[i];
+            while p >= 0 {
+                dir_count[p as usize] += 1;
+                p = parent[p as usize];
+            }
+        } else {
+            let s = rows[i].size;
+            let d = rows[i].disk;
+            total_size[i] = s;
+            total_disk[i] = d;
+            file_count[i] = 1;
+            let mut p = parent[i];
+            while p >= 0 {
+                total_size[p as usize] += s;
+                total_disk[p as usize] += d;
+                file_count[p as usize] += 1;
+                p = parent[p as usize];
+            }
+        }
+    }
+
+    // Children grouping (counting sort), then sort each parent's children by disk desc, path asc.
+    let mut child_total: Vec<u32> = vec![0; count];
+    for i in 1..count {
+        child_total[parent[i] as usize] += 1;
+    }
+    let mut offset: Vec<u32> = vec![0; count + 1];
+    for i in 0..count {
+        offset[i + 1] = offset[i] + child_total[i];
+    }
+    let mut kids: Vec<u32> = vec![0; (count - 1).max(0)];
+    let mut cursor: Vec<u32> = offset[..count].to_vec();
+    for i in 1..count {
+        let p = parent[i] as usize;
+        kids[cursor[p] as usize] = i as u32;
+        cursor[p] += 1;
+    }
+    drop(cursor);
+    for p in 0..count {
+        let (a, b) = (offset[p] as usize, offset[p + 1] as usize);
+        if b - a > 1 {
+            let slice = &mut kids[a..b];
+            slice.sort_by(|&x, &y| {
+                let rx = &rows[x as usize];
+                let ry = &rows[y as usize];
+                ry.disk
+                    .cmp(&rx.disk)
+                    .then_with(|| rx.path.as_bytes().cmp(ry.path.as_bytes()))
+            });
+        }
+    }
+
+    let mut next_sib: Vec<i32> = vec![-1; count];
+    for p in 0..count {
+        let (a, b) = (offset[p] as usize, offset[p + 1] as usize);
+        for j in a..b.saturating_sub(1) {
+            next_sib[kids[j] as usize] = kids[j + 1] as i32;
+        }
+    }
+
+    // Iterative preorder.
+    let mut order: Vec<u32> = Vec::with_capacity(count);
+    let mut stack: Vec<u32> = Vec::with_capacity(256);
+    stack.push(0);
+    while let Some(u) = stack.pop() {
+        order.push(u);
+        let p = u as usize;
+        let (a, b) = (offset[p] as usize, offset[p + 1] as usize);
+        for j in (a..b).rev() {
+            stack.push(kids[j]);
+        }
+    }
+    let mut final_of: Vec<u32> = vec![0; count];
+    for (pos, &orig) in order.iter().enumerate() {
+        final_of[orig as usize] = pos as u32;
+    }
+    let mut depth_of: Vec<u16> = vec![0; count];
+    for &orig in &order {
+        let p = parent[orig as usize];
+        if p >= 0 && orig != 0 {
+            depth_of[orig as usize] = depth_of[p as usize].saturating_add(1);
+        }
+    }
+
+    let mut nodes: Vec<DmNode> = Vec::with_capacity(count);
+    let mut paths: Vec<u8> = Vec::with_capacity(count * 48);
+    for &orig in &order {
+        let r = &rows[orig as usize];
+        let path_offset = paths.len() as u64;
+        paths.extend_from_slice(r.path.as_bytes());
+        let path_len = r.path.len() as u32;
+        let mut flags = 0u32;
+        if r.is_dir {
+            flags |= FLAG_DIR;
+        }
+        if orig == 0 {
+            flags |= FLAG_ROOT;
+        }
+        let first_child = if child_total[orig as usize] > 0 {
+            final_of[kids[offset[orig as usize] as usize] as usize] as i32
+        } else {
+            -1
+        };
+        let next_sibling = if next_sib[orig as usize] >= 0 {
+            final_of[next_sib[orig as usize] as usize] as i32
+        } else {
+            -1
+        };
+        nodes.push(DmNode {
+            path_offset,
+            path_len,
+            flags,
+            parent: if orig == 0 { -1 } else { final_of[parent[orig as usize] as usize] as i32 },
+            first_child,
+            next_sibling,
+            depth: depth_of[orig as usize],
+            reserved: 0,
+            size: total_size[orig as usize],
+            disk: total_disk[orig as usize],
+            file_count: file_count[orig as usize],
+            dir_count: dir_count[orig as usize],
+        });
+    }
+    let total_dirs = nodes.iter().filter(|n| n.flags & FLAG_DIR != 0).count() as u64;
+    let total_files = count as u64 - total_dirs;
+    let total_logical = total_size[0];
+    let total_disk = total_disk[0];
+    (ScanOutput { nodes, paths }, total_dirs, total_files, total_logical, total_disk)
+}
+
+fn run_scan(handle: Arc<DmHandle>, root: String, n_threads: usize) {
+    let t0 = Instant::now();
+    let shared = handle.shared.clone();
+    let cluster = handle.cluster;
+
+    {
+        let mut st = shared.state.lock().unwrap();
+        st.queue.push_back(root.clone());
+        st.pending = 1;
+    }
+    shared.dirs.store(1, Ordering::Relaxed); // root itself
+
+    let mut handles = Vec::with_capacity(n_threads);
+    for _ in 0..n_threads {
+        let sh = shared.clone();
+        handles.push(thread::spawn(move || worker(sh, cluster)));
+    }
+    let mut all_rows: Vec<Row> = Vec::new();
+    for h in handles {
+        match h.join() {
+            Ok(mut r) => all_rows.append(&mut r),
+            Err(_) => {
+                handle.shared.errors.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+    let scan_ns = t0.elapsed().as_nanos() as u64;
+    handle.scan_ns.store(scan_ns, Ordering::Release);
+
+    if shared.cancelled.load(Ordering::Relaxed) {
+        handle.state.store(STATE_CANCELLED, Ordering::Release);
+        return;
+    }
+
+    let tb = Instant::now();
+    let (output, dirs, files, logical, disk) = build_tree(all_rows, &root);
+    let build_ns = tb.elapsed().as_nanos() as u64;
+    handle.build_ns.store(build_ns, Ordering::Release);
+    {
+        let mut stats = handle.stats.lock().unwrap();
+        *stats = (dirs, files, logical, disk);
+    }
+    {
+        let mut out = handle.output.lock().unwrap();
+        *out = Some(output);
+    }
+    handle.state.store(STATE_DONE, Ordering::Release);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn dm_version() -> u32 {
+    10000
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn dm_scan_start(
+    root_ptr: *const u8,
+    root_len: usize,
+    threads: u32,
+) -> *mut DmHandle {
+    if root_ptr.is_null() || root_len == 0 {
+        return std::ptr::null_mut();
+    }
+    let root_slice = std::slice::from_raw_parts(root_ptr, root_len);
+    let root_str = match std::str::from_utf8(root_slice) {
+        Ok(s) => s,
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let root = normalize_root(root_str);
+    if root.is_empty() {
+        return std::ptr::null_mut();
+    }
+    let n_threads = if threads == 0 {
+        thread::available_parallelism().map(|n| n.get()).unwrap_or(8).min(32)
+    } else {
+        threads as usize
+    }
+    .clamp(1, 64);
+
+    // Validate root directory.
+    let valid = std::fs::metadata(&root).map(|m| m.is_dir()).unwrap_or(false);
+    let cluster = if valid { cluster_size(&root) } else { 4096 };
+
+    let shared = Arc::new(ScanShared {
+        state: Mutex::new(QueueState { queue: VecDeque::new(), pending: 0 }),
+        cv: Condvar::new(),
+        cancelled: AtomicBool::new(false),
+        dirs: AtomicU64::new(0),
+        files: AtomicU64::new(0),
+        logical: AtomicU64::new(0),
+        disk: AtomicU64::new(0),
+        errors: AtomicU64::new(0),
+    });
+    let handle = Arc::new(DmHandle {
+        shared,
+        state: AtomicU32::new(if valid { STATE_RUNNING } else { STATE_ERROR }),
+        error_code: AtomicU32::new(if valid { 0 } else { 1 }),
+        started: Instant::now(),
+        scan_ns: AtomicU64::new(0),
+        build_ns: AtomicU64::new(0),
+        cluster,
+        output: Mutex::new(None),
+        stats: Mutex::new((0, 0, 0, 0)),
+    });
+    if !valid {
+        return Arc::into_raw(handle) as *mut DmHandle;
+    }
+    let h2 = handle.clone();
+    let root_clone = root;
+    if thread::Builder::new()
+        .name("dm-scan".into())
+        .spawn(move || run_scan(h2, root_clone, n_threads))
+        .is_err()
+    {
+        handle.state.store(STATE_ERROR, Ordering::Release);
+        handle.error_code.store(2, Ordering::Release);
+    }
+    Arc::into_raw(handle) as *mut DmHandle
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn dm_progress(h: *mut DmHandle, out: *mut DmProgress) -> u32 {
+    if h.is_null() || out.is_null() {
+        return STATE_ERROR;
+    }
+    let h = &*h;
+    let state = h.state.load(Ordering::Acquire);
+    let elapsed_ms = h.started.elapsed().as_secs_f64() * 1000.0;
+    *out = DmProgress {
+        dirs: h.shared.dirs.load(Ordering::Relaxed),
+        files: h.shared.files.load(Ordering::Relaxed),
+        logical: h.shared.logical.load(Ordering::Relaxed),
+        disk: h.shared.disk.load(Ordering::Relaxed),
+        errors: h.shared.errors.load(Ordering::Relaxed),
+        elapsed_ms,
+        state,
+        error_code: h.error_code.load(Ordering::Acquire),
+    };
+    state
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn dm_result(h: *mut DmHandle, out: *mut DmResult) -> i32 {
+    if h.is_null() || out.is_null() {
+        return 0;
+    }
+    let h = &*h;
+    if h.state.load(Ordering::Acquire) != STATE_DONE {
+        return 0;
+    }
+    let guard = h.output.lock().unwrap();
+    let o = match guard.as_ref() {
+        Some(o) => o,
+        None => return 0,
+    };
+    let (dirs, files, logical, disk) = *h.stats.lock().unwrap();
+    *out = DmResult {
+        nodes_ptr: o.nodes.as_ptr(),
+        node_count: o.nodes.len() as u64,
+        paths_ptr: o.paths.as_ptr(),
+        paths_len: o.paths.len() as u64,
+        root_index: 0,
+        total_dirs: dirs,
+        total_files: files,
+        total_logical: logical,
+        total_disk: disk,
+        cluster_size: h.cluster,
+        scan_ms: h.scan_ns.load(Ordering::Acquire) as f64 / 1e6,
+        build_ms: h.build_ns.load(Ordering::Acquire) as f64 / 1e6,
+    };
+    1
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn dm_cancel(h: *mut DmHandle) {
+    if h.is_null() {
+        return;
+    }
+    let h = &*h;
+    h.shared.cancelled.store(true, Ordering::Release);
+    if let Ok(st) = h.shared.state.lock() {
+        h.shared.cv.notify_all();
+        drop(st);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn dm_free(h: *mut DmHandle) {
+    if h.is_null() {
+        return;
+    }
+    let arc = Arc::from_raw(h);
+    arc.shared.cancelled.store(true, Ordering::Release);
+    if let Ok(st) = arc.shared.state.lock() {
+        arc.shared.cv.notify_all();
+        drop(st);
+    }
+    drop(arc);
+}

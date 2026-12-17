@@ -1,0 +1,444 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="DiskMap.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:win2d="using:Microsoft.Graphics.Canvas.UI.Xaml"
+    Title="DiskMap">
+
+    <Window.SystemBackdrop>
+        <MicaBackdrop />
+    </Window.SystemBackdrop>
+
+    <Grid x:Name="RootGrid" Background="Transparent">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TitleBar
+            x:Name="AppTitleBar"
+            Grid.Row="0"
+            Title="DiskMap"
+            Subtitle="极速磁盘空间分析"
+            IsBackButtonVisible="False"
+            IsPaneToggleButtonVisible="False">
+            <TitleBar.IconSource>
+                <ImageIconSource ImageSource="ms-appx:///Assets/app.ico" />
+            </TitleBar.IconSource>
+        </TitleBar>
+
+        <InfoBar
+            x:Name="MessageBar"
+            Grid.Row="1"
+            Margin="12,0,12,6"
+            IsOpen="False"
+            IsClosable="True"
+            Visibility="Collapsed" />
+
+        <!-- Toolbar -->
+        <Grid Grid.Row="2" Margin="12,2,12,8" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <ComboBox
+                x:Name="DriveCombo"
+                Grid.Column="0"
+                Width="150"
+                PlaceholderText="选择磁盘"
+                SelectionChanged="DriveCombo_SelectionChanged"
+                ToolTipService.ToolTip="选择要扫描的磁盘" />
+
+            <TextBox
+                x:Name="PathBox"
+                Grid.Column="1"
+                PlaceholderText="输入或选择要扫描的磁盘 / 文件夹路径"
+                KeyDown="PathBox_KeyDown" />
+
+            <Button
+                x:Name="BrowseButton"
+                Grid.Column="2"
+                Width="40"
+                Click="BrowseButton_Click"
+                ToolTipService.ToolTip="浏览文件夹">
+                <FontIcon Glyph="&#xE8B7;" FontSize="15" />
+            </Button>
+
+            <TextBox
+                x:Name="FilterBox"
+                Grid.Column="3"
+                Width="250"
+                PlaceholderText="过滤: *.mp4;>1GB;|*.tmp"
+                TextChanged="FilterBox_TextChanged"
+                KeyDown="FilterBox_KeyDown"
+                ToolTipService.ToolTip="SpaceSniffer 风格过滤：文件名掩码(* ?)；大小(&gt; &lt; &gt;= &lt;=，如 >100MB)；排除前缀 |；文件夹掩码 \name；多项用 ; 分隔" />
+
+            <Button
+                x:Name="ScanButton"
+                Grid.Column="4"
+                Style="{StaticResource AccentButtonStyle}"
+                Click="ScanButton_Click"
+                ToolTipService.ToolTip="开始扫描 (路径框中按 Enter 也可开始)">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <FontIcon Glyph="&#xE768;" FontSize="12" />
+                    <TextBlock Text="扫描" />
+                </StackPanel>
+            </Button>
+
+            <Button
+                x:Name="CancelButton"
+                Grid.Column="5"
+                Visibility="Collapsed"
+                Click="CancelButton_Click">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <FontIcon Glyph="&#xE711;" FontSize="12" />
+                    <TextBlock Text="取消" />
+                </StackPanel>
+            </Button>
+
+            <Button
+                x:Name="SettingsButton"
+                Grid.Column="6"
+                Width="40"
+                ToolTipService.ToolTip="设置与导出">
+                <FontIcon Glyph="&#xE713;" FontSize="15" />
+                <Button.Flyout>
+                    <MenuFlyout x:Name="SettingsMenu" Placement="Bottom">
+                        <MenuFlyoutSubItem Text="扫描线程">
+                            <ToggleMenuFlyoutItem x:Name="ThreadAutoItem" Text="自动" Tag="0" Click="ThreadItem_Click" />
+                            <ToggleMenuFlyoutItem x:Name="Thread4Item" Text="4 线程" Tag="4" Click="ThreadItem_Click" />
+                            <ToggleMenuFlyoutItem x:Name="Thread8Item" Text="8 线程" Tag="8" Click="ThreadItem_Click" />
+                            <ToggleMenuFlyoutItem x:Name="Thread16Item" Text="16 线程" Tag="16" Click="ThreadItem_Click" />
+                            <ToggleMenuFlyoutItem x:Name="Thread32Item" Text="32 线程" Tag="32" Click="ThreadItem_Click" />
+                        </MenuFlyoutSubItem>
+                        <MenuFlyoutSubItem Text="外观主题">
+                            <ToggleMenuFlyoutItem x:Name="ThemeSystemItem" Text="跟随系统" Tag="0" Click="ThemeItem_Click" />
+                            <ToggleMenuFlyoutItem x:Name="ThemeLightItem" Text="浅色" Tag="1" Click="ThemeItem_Click" />
+                            <ToggleMenuFlyoutItem x:Name="ThemeDarkItem" Text="深色" Tag="2" Click="ThemeItem_Click" />
+                        </MenuFlyoutSubItem>
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Text="导出当前视图为 TSV..." Click="ExportTsv_Click">
+                            <MenuFlyoutItem.Icon>
+                                <FontIcon Glyph="&#xE74E;" />
+                            </MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
+                        <MenuFlyoutItem Text="关于 DiskMap" Click="About_Click">
+                            <MenuFlyoutItem.Icon>
+                                <FontIcon Glyph="&#xE946;" />
+                            </MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
+                    </MenuFlyout>
+                </Button.Flyout>
+            </Button>
+        </Grid>
+
+        <!-- Navigation / breadcrumb / legend -->
+        <Grid Grid.Row="3" Margin="12,0,12,8" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                <Button
+                    x:Name="BackButton"
+                    Width="36"
+                    Height="32"
+                    IsEnabled="False"
+                    Click="BackButton_Click"
+                    ToolTipService.ToolTip="后退">
+                    <FontIcon Glyph="&#xE72B;" FontSize="13" />
+                </Button>
+                <Button
+                    x:Name="UpButton"
+                    Width="36"
+                    Height="32"
+                    IsEnabled="False"
+                    Click="UpButton_Click"
+                    ToolTipService.ToolTip="上一级文件夹">
+                    <FontIcon Glyph="&#xE74A;" FontSize="13" />
+                </Button>
+                <Button
+                    x:Name="HomeButton"
+                    Width="36"
+                    Height="32"
+                    IsEnabled="False"
+                    Click="HomeButton_Click"
+                    ToolTipService.ToolTip="返回扫描根目录">
+                    <FontIcon Glyph="&#xE80F;" FontSize="13" />
+                </Button>
+            </StackPanel>
+
+            <BreadcrumbBar
+                x:Name="PathBar"
+                Grid.Column="1"
+                VerticalAlignment="Center"
+                ItemClicked="PathBar_ItemClicked" />
+
+            <StackPanel
+                x:Name="LegendPanel"
+                Grid.Column="2"
+                Orientation="Horizontal"
+                Spacing="10"
+                VerticalAlignment="Center" />
+        </Grid>
+
+        <!-- Main area -->
+        <Grid Grid.Row="4" Margin="12,0,12,8" ColumnSpacing="10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="300" />
+            </Grid.ColumnDefinitions>
+
+            <Border
+                x:Name="CanvasCard"
+                CornerRadius="8"
+                BorderThickness="1"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+                <Grid>
+                    <win2d:CanvasControl
+                        x:Name="TreemapCanvas"
+                        Draw="TreemapCanvas_Draw"
+                        PointerMoved="TreemapCanvas_PointerMoved"
+                        PointerExited="TreemapCanvas_PointerExited"
+                        PointerPressed="TreemapCanvas_PointerPressed"
+                        DoubleTapped="TreemapCanvas_DoubleTapped"
+                        RightTapped="TreemapCanvas_RightTapped"
+                        SizeChanged="TreemapCanvas_SizeChanged" />
+
+                    <!-- Empty state -->
+                    <StackPanel
+                        x:Name="EmptyState"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Spacing="12"
+                        MaxWidth="540">
+                        <Grid Width="150" Height="90" HorizontalAlignment="Center" ColumnSpacing="3" RowSpacing="3">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="86" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="44" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <Border Grid.RowSpan="2" CornerRadius="7" Background="#6B5CE7" />
+                            <Border Grid.Column="1" CornerRadius="7" Background="#27B5A3" />
+                            <Border Grid.Column="1" Grid.Row="1" CornerRadius="7" Background="#E6A23C" />
+                        </Grid>
+                        <TextBlock
+                            Text="选择一个磁盘或文件夹开始扫描"
+                            FontSize="18"
+                            FontWeight="SemiBold"
+                            HorizontalAlignment="Center"
+                            Margin="0,6,0,0" />
+                        <TextBlock
+                            Text="Rust 多线程极速扫描 · 矩形树图直观展示空间占用"
+                            FontSize="13"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            HorizontalAlignment="Center" />
+                        <StackPanel
+                            x:Name="DriveQuickPanel"
+                            Orientation="Horizontal"
+                            Spacing="8"
+                            HorizontalAlignment="Center"
+                            Margin="0,4,0,0" />
+                    </StackPanel>
+
+                    <!-- Scanning overlay -->
+                    <Grid
+                        x:Name="ScanOverlay"
+                        Visibility="Collapsed"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+                        <StackPanel
+                            VerticalAlignment="Center"
+                            HorizontalAlignment="Center"
+                            Spacing="14"
+                            Width="420">
+                            <ProgressRing IsActive="True" Width="42" Height="42" HorizontalAlignment="Center" />
+                            <TextBlock
+                                x:Name="ScanTitle"
+                                Text="正在扫描..."
+                                FontSize="16"
+                                FontWeight="SemiBold"
+                                HorizontalAlignment="Center"
+                                TextAlignment="Center"
+                                TextWrapping="Wrap" />
+                            <ProgressBar x:Name="ScanProgress" IsIndeterminate="True" Width="340" />
+                            <TextBlock
+                                x:Name="ScanStats"
+                                FontSize="12"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                HorizontalAlignment="Center"
+                                TextAlignment="Center"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Grid>
+                </Grid>
+            </Border>
+
+            <!-- Details pane -->
+            <Border
+                Grid.Column="1"
+                CornerRadius="8"
+                BorderThickness="1"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <Grid Padding="16">
+                        <!-- Summary -->
+                        <StackPanel x:Name="SummaryContent" Spacing="10">
+                            <TextBlock Text="扫描概览" FontSize="16" FontWeight="SemiBold" />
+                            <TextBlock
+                                x:Name="SummaryRoot"
+                                Text="尚未扫描"
+                                FontSize="12"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                TextWrapping="Wrap"
+                                IsTextSelectionEnabled="True" />
+                            <Border Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}" />
+                            <Grid ColumnSpacing="10" RowSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <TextBlock Grid.Row="0" Text="占用空间" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="SumDisk" Grid.Row="0" Grid.Column="1" Text="—" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                                <TextBlock Grid.Row="1" Text="逻辑大小" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="SumLogical" Grid.Row="1" Grid.Column="1" Text="—" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                                <TextBlock Grid.Row="2" Text="文件夹" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="SumDirs" Grid.Row="2" Grid.Column="1" Text="—" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                                <TextBlock Grid.Row="3" Text="文件" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="SumFiles" Grid.Row="3" Grid.Column="1" Text="—" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                                <TextBlock Grid.Row="4" Text="耗时" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="SumTime" Grid.Row="4" Grid.Column="1" Text="—" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                                <TextBlock Grid.Row="5" Text="过滤" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="SumFilter" Grid.Row="5" Grid.Column="1" Text="无" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Right" TextWrapping="Wrap" TextAlignment="Right" />
+                            </Grid>
+                            <Border Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}" />
+                            <StackPanel Spacing="5">
+                                <TextBlock Text="操作提示" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock Text="· 单击方块查看详情，悬停查看路径与占比" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock Text="· 双击文件夹放大查看，顶部面包屑或按钮返回" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock Text="· 右键方块可打开资源管理器、复制路径" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock Text="· 过滤框支持 *.mp4、&gt;1GB、|*.tmp、\文件夹 等写法" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <!-- Selected item -->
+                        <StackPanel x:Name="ItemContent" Spacing="10" Visibility="Collapsed">
+                            <TextBlock
+                                x:Name="ItemKind"
+                                Text="文件夹"
+                                FontSize="12"
+                                FontWeight="SemiBold"
+                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                            <TextBlock
+                                x:Name="ItemName"
+                                Text="名称"
+                                FontSize="18"
+                                FontWeight="SemiBold"
+                                TextWrapping="Wrap"
+                                IsTextSelectionEnabled="True" />
+                            <TextBlock
+                                x:Name="ItemPath"
+                                Text="路径"
+                                FontSize="11"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                TextWrapping="Wrap"
+                                IsTextSelectionEnabled="True" />
+                            <ProgressBar x:Name="ItemShareBar" Minimum="0" Maximum="100" Value="0" Height="6" />
+                            <Grid ColumnSpacing="10" RowSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <TextBlock Grid.Row="0" Text="占用空间" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="ItemDisk" Grid.Row="0" Grid.Column="1" Text="—" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                                <TextBlock Grid.Row="1" Text="逻辑大小" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="ItemLogical" Grid.Row="1" Grid.Column="1" Text="—" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                                <TextBlock Grid.Row="2" Text="占当前视图" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="ItemShare" Grid.Row="2" Grid.Column="1" Text="—" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                                <TextBlock Grid.Row="3" Text="占扫描根目录" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="ItemShareRoot" Grid.Row="3" Grid.Column="1" Text="—" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                            </Grid>
+                            <TextBlock
+                                x:Name="ItemExtra"
+                                Text=""
+                                FontSize="12"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                TextWrapping="Wrap" />
+                            <Border Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}" />
+                            <Button x:Name="OpenItemButton" HorizontalAlignment="Stretch" Click="OpenItemButton_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE838;" FontSize="14" />
+                                    <TextBlock x:Name="OpenItemText" Text="在资源管理器中打开" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="ZoomItemButton" HorizontalAlignment="Stretch" Click="ZoomItemButton_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE8A3;" FontSize="14" />
+                                    <TextBlock Text="放大查看" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="CopyPathButton" HorizontalAlignment="Stretch" Click="CopyPathButton_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE8C8;" FontSize="14" />
+                                    <TextBlock Text="复制路径" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </ScrollViewer>
+            </Border>
+        </Grid>
+
+        <!-- Status bar -->
+        <Grid Grid.Row="5" Margin="16,0,16,9" ColumnSpacing="10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock
+                x:Name="StatusText"
+                Grid.Column="0"
+                Text="就绪"
+                FontSize="12"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                TextTrimming="CharacterEllipsis" />
+            <TextBlock
+                x:Name="StatusRight"
+                Grid.Column="1"
+                Text=""
+                FontSize="12"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        </Grid>
+    </Grid>
+</Window>
