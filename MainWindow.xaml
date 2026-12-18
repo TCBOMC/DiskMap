@@ -137,9 +137,11 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- 标题栏白色背景层：从窗口顶部铺到标签条下方分割线，并在已激活标签的形状处镂空以透出云母背景 -->
+        <!-- 标题栏背景层：颜色与新建页背景一致（#F2F2F2），从窗口顶部铺到标签条下方分割线，并在已激活标签的形状处镂空以透出云母背景 -->
         <Canvas x:Name="TitleBackdropHost" Grid.Row="0" Grid.RowSpan="3" IsHitTestVisible="False">
-            <Path x:Name="TabStripBackdrop" Fill="White" />
+            <Path x:Name="TabStripBackdrop" Fill="#F2F2F2" />
+            <!-- 自绘描边：整条底部分割线 + 已激活标签完整轮廓（含顶部圆角与底部外扩圆角），官方描边已禁用 -->
+            <Path x:Name="TabStripLines" />
         </Canvas>
 
         <TitleBar

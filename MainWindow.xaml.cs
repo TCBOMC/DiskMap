@@ -10,6 +10,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using XamlPath = Microsoft.UI.Xaml.Shapes.Path;
 using Windows.Graphics;
 using Windows.Storage.Pickers;
 
@@ -184,8 +185,11 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // 标题栏白色背景：整条标题栏宽度、从窗口顶部铺到标签条下方分割线，并在已激活标签的形状处镂空以透出云母背景。
-    // 镂空形状直接取已激活 TabViewItem 的 SelectedBackgroundPath 几何（含顶部圆角与底部外扩圆角）。
+    // 标题栏背景：整条标题栏宽度、从窗口顶部铺到标签条下方分割线，颜色与新建页背景一致（浅色 #F2F2F2），
+    // 并在已激活标签的形状处镂空以透出云母背景。
+    // 镂空形状按 WinUI TabViewItem 选中背景几何构建（顶部圆角 8、底部外扩圆角 4、水平各外扩 4）。
+    // 官方描边（TabView 的左右底部分割线、TabViewItem 的 SelectedBackgroundPath 描边）全部禁用，
+    // 改由 TabStripLines 自绘完整描边：底部分割线在激活标签开口处断开 + 激活标签完整轮廓（含顶部圆角与底部外扩圆角）。
     private void UpdateTabStripBackdrop()
     {
         try
@@ -194,24 +198,51 @@ public sealed partial class MainWindow : Window
             double w = RootGrid.ActualWidth;
             if (w <= 0) return;
 
-            double lineY = -1;
+            DisableOfficialTabStrokes();
+
+            // 与新建页（空状态页）背景同色：浅色 #F2F2F2；深色取卡片背景在深色云母上的等效色
+            var backdropColor = IsDarkTheme()
+                ? Windows.UI.Color.FromArgb(255, 0x2B, 0x2B, 0x2B)
+                : Windows.UI.Color.FromArgb(255, 0xF2, 0xF2, 0xF2);
+            if (TabStripBackdrop.Fill is not SolidColorBrush backdropBrush || !backdropBrush.Color.Equals(backdropColor))
+                TabStripBackdrop.Fill = new SolidColorBrush(backdropColor);
+
+            double lineY = -1, lineH = 1;
+            Brush lineBrush = null;
             if (FindDescendantByName(Tabs, "LeftBottomBorderLine") is FrameworkElement line && line.ActualHeight > 0)
             {
                 var lb = line.TransformToVisual(RootGrid).TransformBounds(new Windows.Foundation.Rect(0, 0, line.ActualWidth, line.ActualHeight));
                 lineY = lb.Y + lb.Height;
+                lineH = lb.Height;
+                if (line is Border lbBorder) lineBrush = lbBorder.Background;
             }
+            if (lineBrush == null && FindDescendantByName(Tabs, "RightBottomBorderLine") is Border rbBorder)
+                lineBrush = rbBorder.Background;
             if (lineY <= 0)
             {
                 var tb = Tabs.TransformToVisual(RootGrid).TransformBounds(new Windows.Foundation.Rect(0, 0, Tabs.ActualWidth, Tabs.ActualHeight));
                 lineY = tb.Y + tb.Height;
             }
             if (lineY <= 0) return;
+            if (lineH <= 0) lineH = 1;
+
+            if (TabStripLines != null)
+            {
+                if (lineBrush != null && !ReferenceEquals(TabStripLines.Stroke, lineBrush))
+                    TabStripLines.Stroke = lineBrush;
+                if (Math.Abs(TabStripLines.StrokeThickness - lineH) > 0.01)
+                    TabStripLines.StrokeThickness = lineH;
+                if (TabStripLines.StrokeLineJoin != PenLineJoin.Round)
+                    TabStripLines.StrokeLineJoin = PenLineJoin.Round;
+            }
 
             Geometry hole = null;
+            bool hasItem = false;
             double hx = double.NaN, hy = 0, hw = 0, hh = 0;
             if (Tabs.SelectedItem is TabViewItem item && item.ActualWidth > 0)
             {
                 var b = item.TransformToVisual(RootGrid).TransformBounds(new Windows.Foundation.Rect(0, 0, item.ActualWidth, item.ActualHeight));
+                hasItem = true;
                 double l = b.X - 4, r = b.X + b.Width + 4, top = b.Y, bottom = b.Y + b.Height;
                 hole = BuildTabHoleGeometry(l, top, r, bottom, 8, 4);
                 hx = l; hy = top; hw = r - l; hh = bottom - top;
@@ -239,9 +270,50 @@ public sealed partial class MainWindow : Window
                     group.Children.Add(new RectangleGeometry { Rect = new Windows.Foundation.Rect(hx, lineY, hw, hy + hh - lineY) });
             }
             TabStripBackdrop.Data = group;
+
+            if (TabStripLines != null)
+            {
+                var lines = new GeometryGroup();
+                double midY = lineY - lineH / 2;
+                if (hasItem)
+                {
+                    // 底部分割线在激活标签的开口（外扩后的左右边界）处断开，与标签底部外扩圆角衔接
+                    double leftEnd = Math.Clamp(hx, 0, w);
+                    if (leftEnd > 0.05)
+                        lines.Children.Add(new LineGeometry { StartPoint = new Windows.Foundation.Point(0, midY), EndPoint = new Windows.Foundation.Point(leftEnd, midY) });
+                    double rightStart = Math.Clamp(hx + hw, 0, w);
+                    if (w - rightStart > 0.05)
+                        lines.Children.Add(new LineGeometry { StartPoint = new Windows.Foundation.Point(rightStart, midY), EndPoint = new Windows.Foundation.Point(w, midY) });
+                    // 激活标签完整轮廓：左侧底部外扩圆角 → 左竖线 → 顶部左圆角 → 顶部横线 → 顶部右圆角 → 右竖线 → 右侧底部外扩圆角
+                    lines.Children.Add(BuildTabOutlineGeometry(hx, hy, hx + hw, hy + hh, 8, 4));
+                }
+                else
+                {
+                    lines.Children.Add(new LineGeometry { StartPoint = new Windows.Foundation.Point(0, midY), EndPoint = new Windows.Foundation.Point(w, midY) });
+                }
+                TabStripLines.Data = lines;
+            }
         }
         catch
         {
+        }
+    }
+
+    // 禁用 TabView 与 TabViewItem 模板自带的描边，统一由 TabStripLines 自绘
+    private void DisableOfficialTabStrokes()
+    {
+        if (Tabs == null) return;
+        if (FindDescendantByName(Tabs, "LeftBottomBorderLine") is UIElement left && left.Opacity != 0)
+            left.Opacity = 0;
+        if (FindDescendantByName(Tabs, "RightBottomBorderLine") is UIElement right && right.Opacity != 0)
+            right.Opacity = 0;
+        foreach (var obj in Tabs.TabItems)
+        {
+            if (obj is TabViewItem tab && FindDescendantByName(tab, "SelectedBackgroundPath") is XamlPath selected)
+            {
+                if (selected.StrokeThickness != 0) selected.StrokeThickness = 0;
+                if (selected.Stroke != null) selected.Stroke = null;
+            }
         }
     }
 
@@ -253,6 +325,27 @@ public sealed partial class MainWindow : Window
         {
             StartPoint = new Windows.Foundation.Point(l, bottom),
             IsClosed = true,
+        };
+        var segs = figure.Segments;
+        segs.Add(new ArcSegment { Point = new Windows.Foundation.Point(l + bottomRadius, bottom - bottomRadius), Size = new Windows.Foundation.Size(bottomRadius, bottomRadius), SweepDirection = SweepDirection.Counterclockwise });
+        segs.Add(new LineSegment { Point = new Windows.Foundation.Point(l + bottomRadius, top + lc) });
+        segs.Add(new ArcSegment { Point = new Windows.Foundation.Point(l + bottomRadius + lc, top), Size = new Windows.Foundation.Size(lc, lc), SweepDirection = SweepDirection.Clockwise });
+        segs.Add(new LineSegment { Point = new Windows.Foundation.Point(r - bottomRadius - lc, top) });
+        segs.Add(new ArcSegment { Point = new Windows.Foundation.Point(r - bottomRadius, top + lc), Size = new Windows.Foundation.Size(lc, lc), SweepDirection = SweepDirection.Clockwise });
+        segs.Add(new LineSegment { Point = new Windows.Foundation.Point(r - bottomRadius, bottom - bottomRadius) });
+        segs.Add(new ArcSegment { Point = new Windows.Foundation.Point(r, bottom), Size = new Windows.Foundation.Size(bottomRadius, bottomRadius), SweepDirection = SweepDirection.Counterclockwise });
+        var geometry = new PathGeometry();
+        geometry.Figures.Add(figure);
+        return geometry;
+    }
+
+    // 激活标签的描边轮廓（不闭合，底部开口与分割线衔接）：几何与镂空形状一致，供 Stroke 自绘描边使用
+    private static Geometry BuildTabOutlineGeometry(double l, double top, double r, double bottom, double lc, double bottomRadius)
+    {
+        var figure = new PathFigure
+        {
+            StartPoint = new Windows.Foundation.Point(l, bottom),
+            IsClosed = false,
         };
         var segs = figure.Segments;
         segs.Add(new ArcSegment { Point = new Windows.Foundation.Point(l + bottomRadius, bottom - bottomRadius), Size = new Windows.Foundation.Size(bottomRadius, bottomRadius), SweepDirection = SweepDirection.Counterclockwise });
@@ -309,6 +402,9 @@ public sealed partial class MainWindow : Window
     private void RootGrid_ActualThemeChanged(FrameworkElement sender, object args)
     {
         ApplyCaptionButtonColors();
+        _backdropW = -1;
+        UpdateTabStripBackdrop();
+        DispatcherQueue.TryEnqueue(() => { _backdropW = -1; UpdateTabStripBackdrop(); });
         _palette = TreemapPalette.Create(IsDarkTheme());
         ApplyToastAppearance();
         UpdateLegend();
