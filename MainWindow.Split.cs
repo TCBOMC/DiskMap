@@ -34,6 +34,20 @@ public sealed partial class MainWindow
     private bool _splitPrevRight;
     private bool _splitPrevEsc;
 
+    // 悬停贴靠预览：真实改变布局，原内容让出半边，新侧为加号页
+    private bool _previewActive;
+    private SplitLeaf _previewLeaf;
+    private SnapSide _previewSide;
+    private Rect _previewRect;
+    private Border _previewVisual;
+    private Grid _previewPanel;
+    private Panel _previewParent;
+    private int _previewIndex;
+    private int _previewOrigRow;
+    private int _previewOrigCol;
+    private int _previewOrigRowSpan;
+    private int _previewOrigColSpan;
+
     private const double SplitGhostWidth = 240;
     private const double SplitGhostHeight = 160;
     private const double SplitGhostGap = 18;
@@ -102,6 +116,7 @@ public sealed partial class MainWindow
     private void ExitSplitMode()
     {
         if (!_splitMode) return;
+        RevertPreview();
         _splitMode = false;
         _splitTimer?.Stop();
         SplitInputOverlay.Visibility = Visibility.Collapsed;
@@ -148,6 +163,7 @@ public sealed partial class MainWindow
                 ExitSplitMode();
                 return;
             }
+            RevertPreview();
             HideSnapPreview();
             ShowGhostNearCursor(wx, wy, winW, winH);
             return;
@@ -162,6 +178,30 @@ public sealed partial class MainWindow
         catch
         {
             hostPoint = new Point(wx, wy);
+        }
+
+        // 预览已生效：以原叶容器区域为判定基准，保持布局稳定不抖动
+        if (_previewActive && _previewLeaf != null)
+        {
+            if (hostPoint.X >= _previewRect.X && hostPoint.Y >= _previewRect.Y &&
+                hostPoint.X <= _previewRect.X + _previewRect.Width &&
+                hostPoint.Y <= _previewRect.Y + _previewRect.Height)
+            {
+                var sideNow = SideFromPoint(hostPoint, _previewRect);
+                if (sideNow != _previewSide)
+                {
+                    var lf = _previewLeaf;
+                    var rc = _previewRect;
+                    RevertPreview();
+                    ApplyPreview(lf, sideNow, rc);
+                }
+                _splitTargetLeaf = _previewLeaf;
+                _splitSide = _previewSide;
+                SplitGhostPopup.IsOpen = false;
+                return;
+            }
+            RevertPreview();
+            SplitHost.UpdateLayout();
         }
 
         SplitLeaf hitLeaf = null;
@@ -194,43 +234,173 @@ public sealed partial class MainWindow
 
         if (hitLeaf == null || hitRect.Width <= 0 || hitRect.Height <= 0)
         {
+            RevertPreview();
             HideSnapPreview();
             ShowGhostNearCursor(wx, wy, winW, winH);
             return;
         }
 
-        // “H”形四等分贴靠区域：左 25% 宽、右 25% 宽，中间 50% 宽再上下各半
-        double rx = (hostPoint.X - hitRect.X) / hitRect.Width;
-        double ry = (hostPoint.Y - hitRect.Y) / hitRect.Height;
-        SnapSide side;
-        if (rx < 0.25) side = SnapSide.Left;
-        else if (rx > 0.75) side = SnapSide.Right;
-        else side = ry < 0.5 ? SnapSide.Top : SnapSide.Bottom;
-
-        Rect zone;
-        switch (side)
-        {
-            case SnapSide.Left:
-                zone = new Rect(hitRect.X, hitRect.Y, hitRect.Width / 2, hitRect.Height);
-                break;
-            case SnapSide.Right:
-                zone = new Rect(hitRect.X + hitRect.Width / 2, hitRect.Y, hitRect.Width / 2, hitRect.Height);
-                break;
-            case SnapSide.Top:
-                zone = new Rect(hitRect.X, hitRect.Y, hitRect.Width, hitRect.Height / 2);
-                break;
-            default:
-                zone = new Rect(hitRect.X, hitRect.Y + hitRect.Height / 2, hitRect.Width, hitRect.Height / 2);
-                break;
-        }
-
+        var side = SideFromPoint(hostPoint, hitRect);
         _splitTargetLeaf = hitLeaf;
         _splitSide = side;
         SplitGhostPopup.IsOpen = false;
-        SnapPreview.Margin = new Thickness(zone.X, zone.Y, 0, 0);
-        SnapPreview.Width = Math.Max(0, zone.Width);
-        SnapPreview.Height = Math.Max(0, zone.Height);
-        SnapPreview.Visibility = Visibility.Visible;
+        ApplyPreview(hitLeaf, side, hitRect);
+    }
+
+    // “H”形四等分贴靠区域：左 25% 宽、右 25% 宽，中间 50% 宽再上下各半
+    private static SnapSide SideFromPoint(Point hostPoint, Rect hitRect)
+    {
+        double rx = (hostPoint.X - hitRect.X) / hitRect.Width;
+        double ry = (hostPoint.Y - hitRect.Y) / hitRect.Height;
+        if (rx < 0.25) return SnapSide.Left;
+        if (rx > 0.75) return SnapSide.Right;
+        return ry < 0.5 ? SnapSide.Top : SnapSide.Bottom;
+    }
+
+    private static void PlaceInSplit(Grid splitPanel, FrameworkElement existing, FrameworkElement added, SnapSide side)
+    {
+        if (side == SnapSide.Left || side == SnapSide.Right)
+        {
+            splitPanel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            splitPanel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            if (side == SnapSide.Left)
+            {
+                Grid.SetColumn(added, 0);
+                Grid.SetColumn(existing, 1);
+            }
+            else
+            {
+                Grid.SetColumn(existing, 0);
+                Grid.SetColumn(added, 1);
+            }
+        }
+        else
+        {
+            splitPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            splitPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            if (side == SnapSide.Top)
+            {
+                Grid.SetRow(added, 0);
+                Grid.SetRow(existing, 1);
+            }
+            else
+            {
+                Grid.SetRow(existing, 0);
+                Grid.SetRow(added, 1);
+            }
+        }
+        splitPanel.Children.Add(existing);
+        splitPanel.Children.Add(added);
+    }
+
+    private Border CreatePreviewVisual()
+    {
+        return new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(2),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0xCC, 0x60, 0xCD, 0xFF)),
+            Background = ThemeBrush("CardBackgroundFillColorDefaultBrush"),
+            Child = new FontIcon
+            {
+                Glyph = "\uE710",
+                FontSize = 52,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            },
+        };
+    }
+
+    // 悬停时真实执行布局变化：原内容让出半边并重新布局，新侧放入加号页
+    private void ApplyPreview(SplitLeaf leaf, SnapSide side, Rect rect)
+    {
+        if (leaf?.Visual == null) return;
+        if (leaf.Visual.Parent is not Panel parent) return;
+        int index = parent.Children.IndexOf(leaf.Visual);
+        if (index < 0) return;
+
+        parent.Children.RemoveAt(index);
+        var preview = CreatePreviewVisual();
+        var splitPanel = new Grid();
+        PlaceInSplit(splitPanel, leaf.Visual, preview, side);
+
+        // 记录并沿用原叶容器在父容器中的行列位置（支持容器套容器）
+        int origRow = Grid.GetRow(leaf.Visual);
+        int origCol = Grid.GetColumn(leaf.Visual);
+        int origRowSpan = Grid.GetRowSpan(leaf.Visual);
+        int origColSpan = Grid.GetColumnSpan(leaf.Visual);
+        Grid.SetRow(splitPanel, origRow);
+        Grid.SetColumn(splitPanel, origCol);
+        Grid.SetRowSpan(splitPanel, origRowSpan);
+        Grid.SetColumnSpan(splitPanel, origColSpan);
+
+        parent.Children.Insert(index, splitPanel);
+
+        _previewActive = true;
+        _previewLeaf = leaf;
+        _previewSide = side;
+        _previewRect = rect;
+        _previewVisual = preview;
+        _previewPanel = splitPanel;
+        _previewParent = parent;
+        _previewIndex = index;
+        _previewOrigRow = origRow;
+        _previewOrigCol = origCol;
+        _previewOrigRowSpan = origRowSpan;
+        _previewOrigColSpan = origColSpan;
+    }
+
+    // 取消预览：把原内容放回原位置，移除预览侧
+    private void RevertPreview()
+    {
+        if (!_previewActive) return;
+        _previewActive = false;
+        var panel = _previewPanel;
+        var parent = _previewParent;
+        var leafVisual = _previewLeaf?.Visual;
+        var preview = _previewVisual;
+        _previewPanel = null;
+        _previewParent = null;
+        _previewVisual = null;
+        _previewLeaf = null;
+        _previewSide = SnapSide.None;
+
+        if (panel == null || parent == null || leafVisual == null) return;
+        try
+        {
+            panel.Children.Remove(leafVisual);
+            if (preview != null) panel.Children.Remove(preview);
+            Grid.SetRow(leafVisual, _previewOrigRow);
+            Grid.SetColumn(leafVisual, _previewOrigCol);
+            Grid.SetRowSpan(leafVisual, _previewOrigRowSpan);
+            Grid.SetColumnSpan(leafVisual, _previewOrigColSpan);
+            int cur = parent.Children.IndexOf(panel);
+            if (cur >= 0) parent.Children.RemoveAt(cur);
+            int insertAt = Math.Clamp(_previewIndex, 0, parent.Children.Count);
+            parent.Children.Insert(insertAt, leafVisual);
+        }
+        catch
+        {
+        }
+    }
+
+    // 确认预览：加号页原地变为新建页并保留分屏布局
+    private bool CommitPreview()
+    {
+        if (!_previewActive || _previewVisual == null) return false;
+        var shell = _previewVisual;
+        shell.BorderThickness = new Thickness(1);
+        shell.BorderBrush = ThemeBrush("CardStrokeColorDefaultBrush");
+        shell.Child = CreateEmptyPageContent();
+        _splitLeaves[shell] = new SplitLeaf { Visual = shell, IsPlaceholder = false };
+
+        _previewActive = false;
+        _previewPanel = null;
+        _previewParent = null;
+        _previewVisual = null;
+        _previewLeaf = null;
+        _previewSide = SnapSide.None;
+        return true;
     }
 
     private void ShowGhostNearCursor(double wx, double wy, double winW, double winH)
@@ -279,81 +449,15 @@ public sealed partial class MainWindow
             return;
         }
         UpdateSplitPointer();
-        if (_splitTargetLeaf != null && _splitSide != SnapSide.None)
+        if (_previewActive)
         {
-            var leaf = _splitTargetLeaf;
-            var side = _splitSide;
+            CommitPreview();
             ExitSplitMode();
-            PerformSplit(leaf, side);
         }
         else
         {
             ExitSplitMode();
         }
-    }
-
-    private void PerformSplit(SplitLeaf leaf, SnapSide side)
-    {
-        if (leaf?.Visual == null) return;
-        if (leaf.Visual.Parent is not Panel parent) return;
-        int index = parent.Children.IndexOf(leaf.Visual);
-        if (index < 0) return;
-        parent.Children.RemoveAt(index);
-
-        FrameworkElement newVisual = CreateNewPageLeaf();
-        var splitPanel = new Grid();
-        if (side == SnapSide.Left || side == SnapSide.Right)
-        {
-            splitPanel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            splitPanel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            if (side == SnapSide.Left)
-            {
-                Grid.SetColumn(newVisual, 0);
-                Grid.SetColumn(leaf.Visual, 1);
-            }
-            else
-            {
-                Grid.SetColumn(leaf.Visual, 0);
-                Grid.SetColumn(newVisual, 1);
-            }
-        }
-        else
-        {
-            splitPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            splitPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            if (side == SnapSide.Top)
-            {
-                Grid.SetRow(newVisual, 0);
-                Grid.SetRow(leaf.Visual, 1);
-            }
-            else
-            {
-                Grid.SetRow(leaf.Visual, 0);
-                Grid.SetRow(newVisual, 1);
-            }
-        }
-        splitPanel.Children.Add(leaf.Visual);
-        splitPanel.Children.Add(newVisual);
-        parent.Children.Insert(index, splitPanel);
-        _splitLeaves[newVisual] = new SplitLeaf { Visual = newVisual, IsPlaceholder = false };
-    }
-
-    private Border CreatePaneShell()
-    {
-        return new Border
-        {
-            CornerRadius = new CornerRadius(8),
-            BorderThickness = new Thickness(1),
-            BorderBrush = ThemeBrush("CardStrokeColorDefaultBrush"),
-            Background = ThemeBrush("CardBackgroundFillColorDefaultBrush"),
-        };
-    }
-
-    private FrameworkElement CreateNewPageLeaf()
-    {
-        var shell = CreatePaneShell();
-        shell.Child = CreateEmptyPageContent();
-        return shell;
     }
 
     private UIElement CreateEmptyPageContent()
