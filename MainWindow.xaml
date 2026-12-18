@@ -163,6 +163,13 @@
                 VerticalAlignment="Center" />
         </Grid>
 
+        <!-- 悬停详情浮层：位于主窗口级，可跨出分屏子容器，但仍限制在主窗口范围内 -->
+        <Grid
+            x:Name="HoverTipLayer"
+            Grid.Row="0"
+            Grid.RowSpan="3"
+            IsHitTestVisible="False" />
+
         <!-- Toast notifications: 浮在右上角，不占用布局空间，云母透明卡片 + 进出场动画 -->
         <Grid
             x:Name="ToastHost"

@@ -68,27 +68,6 @@ internal readonly struct WatchEvent
 internal sealed class PaneView
 {
     private readonly MainWindow _host;
-    private static int _paneSeq;
-    private readonly int _paneId = System.Threading.Interlocked.Increment(ref _paneSeq);
-    private static readonly object _renderLogLock = new();
-
-    internal static void RenderLog(string msg)
-    {
-        try
-        {
-            lock (_renderLogLock)
-            {
-                string dir = System.IO.Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DiskMap");
-                System.IO.Directory.CreateDirectory(dir);
-                string path = System.IO.Path.Combine(dir, "render.log");
-                System.IO.File.AppendAllText(path, $"{DateTime.Now:HH:mm:ss.fff} {msg}\r\n");
-            }
-        }
-        catch
-        {
-        }
-    }
 
     private bool _disposed;
     private bool _switchingText;
@@ -341,7 +320,7 @@ internal sealed class PaneView
             Background = MainWindow.ThemeBrushStatic("CardBackgroundFillColorSecondaryBrush"),
             Child = tipStack,
         };
-        _contentGrid.Children.Add(HoverTip);
+        _host.HoverTipHost.Children.Add(HoverTip);
         _host.StyleHoverTip(HoverTip);
 
         // 空状态页
@@ -363,6 +342,7 @@ internal sealed class PaneView
 
         Root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => _host.ActivatePane(this)), true);
         Root.Loaded += (_, _) => { LayoutDriveQuickPanel(true); ScheduleCanvasCheck(); };
+        Root.Unloaded += (_, _) => HideHoverTip();
         UpdateNavButtons();
     }
 
@@ -373,7 +353,6 @@ internal sealed class PaneView
         {
             if (!ReferenceEquals(Canvas, canvas)) return;
             _canvasLoaded = true;
-            RenderLog($"pane{_paneId} canvas loaded");
             canvas.DispatcherQueue?.TryEnqueue(() =>
             {
                 if (_disposed || !ReferenceEquals(Canvas, canvas)) return;
@@ -384,7 +363,6 @@ internal sealed class PaneView
         {
             if (!ReferenceEquals(Canvas, canvas)) return;
             _canvasLoaded = false;
-            RenderLog($"pane{_paneId} canvas unloaded");
             ScheduleCanvasCheck();
         };
         canvas.PointerMoved += Canvas_PointerMoved;
@@ -407,7 +385,6 @@ internal sealed class PaneView
             if (_disposed || _canvasLoaded) return;
             // 面板仍在可视树中，但 CanvasControl 处于卸载状态（快速重挂载时 Loaded/Unloaded 事件乱序导致 Win2D 停止绘制），重建控件
             if (Root.XamlRoot == null || !IsConnectedToRoot(Canvas)) return;
-            RenderLog($"pane{_paneId} canvas rehost");
             RecreateCanvas();
         });
     }
@@ -1510,7 +1487,6 @@ internal sealed class PaneView
         _layout.Build(State.View, State.ViewRoot, w, h);
         _layoutW = w;
         _layoutH = h;
-        RenderLog($"pane{_paneId} rebuild boxes={_layout.Boxes.Count} w={w:0} h={h:0} canvas={Canvas.ActualWidth:0}x{Canvas.ActualHeight:0} root={State.ViewRoot}");
         if (_pointerInCanvas && State.View.Count > 0)
         {
             _hoverBoxIndex = _layout.HitTest((float)_hoverPos.X, (float)_hoverPos.Y);
@@ -1535,14 +1511,12 @@ internal sealed class PaneView
 
     private void Canvas_Draw(CanvasControl sender, CanvasDrawEventArgs args)
     {
-        RenderLog($"pane{_paneId} draw enter view={(State.View != null ? State.View.Count : -1)} boxes={_layout.Boxes.Count} size={sender.ActualWidth:0}x{sender.ActualHeight:0}");
         try
         {
             Canvas_DrawCore(sender, args);
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            RenderLog($"pane{_paneId} draw EX {ex.GetType().Name}: {ex.Message}\r\n{ex.StackTrace}");
         }
     }
 
@@ -1688,12 +1662,28 @@ internal sealed class PaneView
         if (HoverTip.Visibility != Visibility.Visible) return;
         const double gap = 16;
         const double edge = 6;
-        double cw = Canvas.ActualWidth;
-        double ch = Canvas.ActualHeight;
+        // 悬浮面板挂载在主窗口级浮层上：坐标换算到主窗口，限制范围为整个主窗口而非当前子容器
+        var layer = _host.HoverTipHost;
+        double cw = layer.ActualWidth;
+        double ch = layer.ActualHeight;
         double tw = double.IsNaN(HoverTip.Width) ? 372 : HoverTip.Width;
         double th = _hoverTipHeight > 0 ? _hoverTipHeight : HoverTip.ActualHeight;
         double px = _hoverPos.X;
         double py = _hoverPos.Y;
+        try
+        {
+            Point lp = Canvas.TransformToVisual(layer).TransformPoint(new Point(px, py));
+            px = lp.X;
+            py = lp.Y;
+        }
+        catch
+        {
+        }
+        if (cw < 8 || ch < 8)
+        {
+            cw = Canvas.ActualWidth;
+            ch = Canvas.ActualHeight;
+        }
         double minX = edge;
         double minY = edge;
         double maxX = Math.Max(minX, cw - tw - edge);
@@ -2225,6 +2215,7 @@ internal sealed class PaneView
             State.Result = null;
             State.View = null;
             Canvas.RemoveFromVisualTree();
+            if (HoverTip.Parent is Panel tipParent) tipParent.Children.Remove(HoverTip);
         }
         catch
         {
