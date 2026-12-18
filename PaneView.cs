@@ -68,6 +68,28 @@ internal readonly struct WatchEvent
 internal sealed class PaneView
 {
     private readonly MainWindow _host;
+    private static int _paneSeq;
+    private readonly int _paneId = System.Threading.Interlocked.Increment(ref _paneSeq);
+    private static readonly object _renderLogLock = new();
+
+    internal static void RenderLog(string msg)
+    {
+        try
+        {
+            lock (_renderLogLock)
+            {
+                string dir = System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DiskMap");
+                System.IO.Directory.CreateDirectory(dir);
+                string path = System.IO.Path.Combine(dir, "render.log");
+                System.IO.File.AppendAllText(path, $"{DateTime.Now:HH:mm:ss.fff} {msg}\r\n");
+            }
+        }
+        catch
+        {
+        }
+    }
+
     private bool _disposed;
     private bool _switchingText;
     private bool _pathSuggestSuppress;
@@ -255,6 +277,8 @@ internal sealed class PaneView
 
         Canvas = new CanvasControl();
         Canvas.Draw += Canvas_Draw;
+        Canvas.Loaded += (_, _) => RenderLog($"pane{_paneId} canvas loaded");
+        Canvas.Unloaded += (_, _) => RenderLog($"pane{_paneId} canvas unloaded");
         Canvas.PointerMoved += Canvas_PointerMoved;
         Canvas.PointerExited += Canvas_PointerExited;
         Canvas.PointerPressed += Canvas_PointerPressed;
@@ -1399,6 +1423,7 @@ internal sealed class PaneView
             h = 560f;
         }
         _layout.Build(State.View, State.ViewRoot, w, h);
+        RenderLog($"pane{_paneId} rebuild boxes={_layout.Boxes.Count} w={w:0} h={h:0} canvas={Canvas.ActualWidth:0}x{Canvas.ActualHeight:0} root={State.ViewRoot}");
         if (_pointerInCanvas && State.View.Count > 0)
         {
             _hoverBoxIndex = _layout.HitTest((float)_hoverPos.X, (float)_hoverPos.Y);
@@ -1422,6 +1447,19 @@ internal sealed class PaneView
     }
 
     private void Canvas_Draw(CanvasControl sender, CanvasDrawEventArgs args)
+    {
+        RenderLog($"pane{_paneId} draw enter view={(State.View != null ? State.View.Count : -1)} boxes={_layout.Boxes.Count} size={sender.ActualWidth:0}x{sender.ActualHeight:0}");
+        try
+        {
+            Canvas_DrawCore(sender, args);
+        }
+        catch (Exception ex)
+        {
+            RenderLog($"pane{_paneId} draw EX {ex.GetType().Name}: {ex.Message}\r\n{ex.StackTrace}");
+        }
+    }
+
+    private void Canvas_DrawCore(CanvasControl sender, CanvasDrawEventArgs args)
     {
         var ds = args.DrawingSession;
         var pal = _host.Palette ?? TreemapPalette.Create(_host.IsDarkTheme());
