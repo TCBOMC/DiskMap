@@ -6,6 +6,7 @@ using System.IO;
 using DiskMap.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 
 namespace DiskMap;
 
@@ -36,6 +37,8 @@ public sealed partial class MainWindow
         public volatile bool WatchOverflow;
         public bool PendingFullRescan;
         public TabViewItem Item;
+        public TextBlock HeaderTitle;
+        public Button SplitButton;
     }
 
     private readonly List<ScanTab> _tabs = new();
@@ -67,10 +70,53 @@ public sealed partial class MainWindow
         if (tab?.Item == null) return;
         string title = TabDisplayTitle(tab);
         if (tab.Scanning) title += " · 扫描中";
-        tab.Item.Header = title;
+        if (tab.HeaderTitle != null) tab.HeaderTitle.Text = title;
+        else tab.Item.Header = title;
         string tip = !string.IsNullOrEmpty(tab.RootPath) ? tab.RootPath
             : !string.IsNullOrEmpty(tab.PathInput) ? tab.PathInput : "新标签页";
         ToolTipService.SetToolTip(tab.Item, tip);
+    }
+
+    private void CreateTabHeader(ScanTab tab)
+    {
+        // 标签标题 + 关闭按钮左侧的「向右分屏」图标按钮（Fluent Layout Column Two Split Right）
+        const string xaml = """
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      VerticalAlignment="Center" ColumnSpacing="6">
+  <Grid.ColumnDefinitions>
+    <ColumnDefinition Width="Auto" />
+    <ColumnDefinition Width="Auto" />
+  </Grid.ColumnDefinitions>
+  <TextBlock Grid.Column="0" VerticalAlignment="Center" />
+  <Button Grid.Column="1" ToolTipService.ToolTip="向右分屏">
+    <Viewbox Width="14" Height="14" Stretch="Uniform">
+      <PathIcon Width="24" Height="24"
+                Data="M6.25 3 H17.75 A3.25 3.25 0 0 1 21 6.25 V17.75 A3.25 3.25 0 0 1 17.75 21 H6.25 A3.25 3.25 0 0 1 3 17.75 V6.25 A3.25 3.25 0 0 1 6.25 3 Z M6.25 4.5 C5.28 4.5 4.5 5.28 4.5 6.25 V17.75 C4.5 18.72 5.28 19.5 6.25 19.5 H11.25 V4.5 Z M17.75 19.5 C18.72 19.5 19.5 18.72 19.5 17.75 V12.75 H12.75 V19.5 Z M19.5 11.25 V6.25 C19.5 5.28 18.72 4.5 17.75 4.5 H12.75 V11.25 Z" />
+    </Viewbox>
+  </Button>
+</Grid>
+""";
+        var root = (Grid)Microsoft.UI.Xaml.Markup.XamlReader.Load(xaml);
+        tab.HeaderTitle = (TextBlock)root.Children[0];
+        tab.SplitButton = (Button)root.Children[1];
+        // 悬停/按下样式与 TabViewItem 关闭按钮一致（SubtleFill 次级/三级底色）
+        try
+        {
+            if (RootGrid.Resources["TabSplitButtonStyle"] is Style splitStyle)
+                tab.SplitButton.Style = splitStyle;
+        }
+        catch
+        {
+            tab.SplitButton.Width = 24;
+            tab.SplitButton.Height = 24;
+            tab.SplitButton.Padding = new Thickness(0);
+            tab.SplitButton.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            tab.SplitButton.BorderThickness = new Thickness(0);
+            tab.SplitButton.HorizontalContentAlignment = HorizontalAlignment.Center;
+            tab.SplitButton.VerticalContentAlignment = VerticalAlignment.Center;
+        }
+        tab.Item.Header = root;
     }
 
     private ScanTab CreateTabCore(string pathInput, string filterText)
@@ -85,7 +131,12 @@ public sealed partial class MainWindow
             IsClosable = true,
             IconSource = new FontIconSource { Glyph = "\uE8B7" },
         };
+        // 关闭按钮改为正方形 24×24，并去掉与分屏按钮之间的间距
+        item.Resources["TabViewItemHeaderCloseButtonWidth"] = 24.0;
+        item.Resources["TabViewItemHeaderCloseButtonHeight"] = 24.0;
+        item.Resources["TabViewItemHeaderCloseMargin"] = new Thickness(0);
         tab.Item = item;
+        CreateTabHeader(tab);
         RefreshTabHeader(tab);
         return tab;
     }
