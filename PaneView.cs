@@ -94,7 +94,7 @@ internal sealed class PaneView
 
     // 工具栏布局：路径框占满剩余空间；过滤框宽度在 [扫描按钮宽度, 200] 之间随可用空间变化
     private const double ToolbarColumnSpacing = 8;
-    private const int ToolbarColumnCount = 7;
+    private const int ToolbarColumnCount = 6;
     private const double FilterBoxMaxWidth = 200;
     private Grid _toolbar;
     private StackPanel _navPanel;
@@ -167,7 +167,8 @@ internal sealed class PaneView
         };
         _toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        for (int i = 0; i < 5; i++) _toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        // 列：导航 / 路径(*) / 浏览 / 过滤 / 扫描(取消) / 关闭
+        for (int i = 0; i < 4; i++) _toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         _navPanel = new StackPanel
         {
@@ -841,6 +842,7 @@ internal sealed class PaneView
             picker.FileTypeFilter.Add("*");
             WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(_host));
             var folder = await picker.PickSingleFolderAsync();
+            if (_disposed) return;
             if (folder != null)
             {
                 PathBox.Text = folder.Path;
@@ -873,6 +875,7 @@ internal sealed class PaneView
 
     private void ApplyFilterNow()
     {
+        if (_disposed) return;
         _filterTimer.Stop();
         if (State.View == null || State.Scanning || State.View.Count == 0) return;
         State.FilterText = FilterBox.Text ?? string.Empty;
@@ -899,7 +902,7 @@ internal sealed class PaneView
 
     public void StartScan(string rawPath)
     {
-        if (State.Scanning) return;
+        if (_disposed || State.Scanning) return;
         string root = ScanSession.NormalizeRoot(rawPath ?? string.Empty);
         if (root.Length == 0)
         {
@@ -1603,6 +1606,7 @@ internal sealed class PaneView
 
     private void RebuildLayout()
     {
+        if (_disposed) return;
         if (State.View == null)
         {
             _hoverBoxIndex = -1;
@@ -1656,6 +1660,7 @@ internal sealed class PaneView
 
     private void Canvas_DrawCore(CanvasControl sender, CanvasDrawEventArgs args)
     {
+        if (_disposed) return;
         var ds = args.DrawingSession;
         var pal = _host.Palette ?? TreemapPalette.Create(_host.IsDarkTheme());
         float w = (float)sender.ActualWidth;
@@ -2175,6 +2180,7 @@ internal sealed class PaneView
         try
         {
             PasteResult res = await Task.Run(() => FileOperations.Paste(sources, destDir, move));
+            if (_disposed) return;
             if (move && res.Done > 0 && res.Errors.Count == 0)
                 FileClipboard.Clear();
             if (res.Done == 0 && res.Errors.Count > 0)
@@ -2261,11 +2267,13 @@ internal sealed class PaneView
         };
 
         ContentDialogResult result = await dialog.ShowAsync();
+        if (_disposed) return;
         if (result != ContentDialogResult.Primary || newName == null) return;
         try
         {
             string finalName = newName;
             await Task.Run(() => FileOperations.Rename(path, finalName));
+            if (_disposed) return;
             RefreshAfterFileOperation("重命名完成", $"已将“{oldName}”重命名为“{newName}”",
                 new[] { path, Path.Combine(parent, finalName) });
         }
@@ -2290,10 +2298,12 @@ internal sealed class PaneView
             DefaultButton = ContentDialogButton.Close,
         };
         ContentDialogResult result = await dialog.ShowAsync();
+        if (_disposed) return;
         if (result != ContentDialogResult.Primary) return;
         try
         {
             await Task.Run(() => FileOperations.DeleteToRecycleBin(path));
+            if (_disposed) return;
             RefreshAfterFileOperation("已删除", $"已将“{name}”移到回收站", new[] { path });
         }
         catch (Exception ex)
@@ -2305,6 +2315,7 @@ internal sealed class PaneView
     private void RefreshAfterFileOperation(string title, string message, string[] changedPaths = null,
         InfoBarSeverity severity = InfoBarSeverity.Success)
     {
+        if (_disposed) return;
         if (State.Result != null && State.View != null && State.Watcher != null && !State.Scanning &&
             changedPaths != null && changedPaths.Length > 0)
         {
