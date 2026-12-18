@@ -18,6 +18,7 @@ namespace DiskMap;
 
 public sealed partial class MainWindow : Window
 {
+    private static MainWindow _instance;
     private readonly AppSettings _settings;
     private readonly List<DriveInfo> _drives = new();
     private TreemapPalette _palette;
@@ -43,6 +44,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        _instance = this;
         InitSplitHost();
         _settings = AppSettings.Load();
         RootGrid.RequestedTheme = _settings.Theme == 1 ? ElementTheme.Light
@@ -299,21 +301,43 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // 禁用 TabView 与 TabViewItem 模板自带的描边，统一由 TabStripLines 自绘
+    // 禁用 TabView 与 TabViewItem 模板自带的全部描边，统一由 TabStripLines 自绘：
+    // TabView / TabViewListView / ScrollViewer 模板里的 LeftBottomBorderLine、RightBottomBorderLine，
+    // TabViewItem 模板里的 BottomBorderLine、LeftRadiusRenderArc、RightRadiusRenderArc（官方圆角描边），
+    // 以及 SelectedBackgroundPath 可能存在的 Stroke。
     private void DisableOfficialTabStrokes()
     {
         if (Tabs == null) return;
-        if (FindDescendantByName(Tabs, "LeftBottomBorderLine") is UIElement left && left.Opacity != 0)
-            left.Opacity = 0;
-        if (FindDescendantByName(Tabs, "RightBottomBorderLine") is UIElement right && right.Opacity != 0)
-            right.Opacity = 0;
-        foreach (var obj in Tabs.TabItems)
+        DisableOfficialTabStrokesRecursive(Tabs);
+    }
+
+    private static void DisableOfficialTabStrokesRecursive(DependencyObject root)
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
         {
-            if (obj is TabViewItem tab && FindDescendantByName(tab, "SelectedBackgroundPath") is XamlPath selected)
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is FrameworkElement fe)
             {
-                if (selected.StrokeThickness != 0) selected.StrokeThickness = 0;
-                if (selected.Stroke != null) selected.Stroke = null;
+                switch (fe.Name)
+                {
+                    case "LeftBottomBorderLine":
+                    case "RightBottomBorderLine":
+                    case "BottomBorderLine":
+                    case "LeftRadiusRenderArc":
+                    case "RightRadiusRenderArc":
+                        if (fe.Opacity != 0) fe.Opacity = 0;
+                        break;
+                    case "SelectedBackgroundPath":
+                        if (fe is XamlPath path)
+                        {
+                            if (path.StrokeThickness != 0) path.StrokeThickness = 0;
+                            if (path.Stroke != null) path.Stroke = null;
+                        }
+                        break;
+                }
             }
+            DisableOfficialTabStrokesRecursive(child);
         }
     }
 
@@ -414,19 +438,56 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    internal static Brush ThemeBrush(string key)
+    // 按窗口当前实际主题（RootGrid.ActualTheme，受应用内主题设置影响）解析主题画刷。
+    // 直接读 Application.Current.Resources 只会按系统主题解析，应用内切深色时仍返回浅色值。
+    internal static Brush ThemeBrush(string key) =>
+        TryThemeBrush(key) ?? new SolidColorBrush(Windows.UI.Color.FromArgb(255, 128, 128, 128));
+
+    internal static Brush ThemeBrushStatic(string key) => ThemeBrush(key);
+
+    internal static Brush TryThemeBrush(string key)
     {
         try
         {
-            if (Application.Current.Resources[key] is Brush b) return b;
+            bool dark = _instance != null
+                ? _instance.IsDarkTheme()
+                : Application.Current.RequestedTheme == ApplicationTheme.Dark;
+            string themeKey = dark ? "Default" : "Light";
+            var resources = Application.Current.Resources;
+            var brush = LookupThemeBrush(resources, key, themeKey);
+            if (brush != null) return brush;
+            if (resources[key] is Brush fallback) return fallback;
         }
         catch
         {
         }
-        return new SolidColorBrush(Windows.UI.Color.FromArgb(255, 128, 128, 128));
+        return null;
     }
 
-    internal static Brush ThemeBrushStatic(string key) => ThemeBrush(key);
+    private static Brush LookupThemeBrush(ResourceDictionary dict, string key, string themeKey)
+    {
+        try
+        {
+            if (dict.ThemeDictionaries.TryGetValue(themeKey, out var themeObj) && themeObj is ResourceDictionary themeDict)
+            {
+                if (themeDict.TryGetValue(key, out var value) && value is Brush brush) return brush;
+                foreach (var md in themeDict.MergedDictionaries)
+                {
+                    var b = LookupThemeBrush(md, key, themeKey);
+                    if (b != null) return b;
+                }
+            }
+            foreach (var md in dict.MergedDictionaries)
+            {
+                var b = LookupThemeBrush(md, key, themeKey);
+                if (b != null) return b;
+            }
+        }
+        catch
+        {
+        }
+        return null;
+    }
 
     internal void StyleHoverTip(Border tip)
     {

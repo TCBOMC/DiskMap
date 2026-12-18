@@ -78,18 +78,6 @@ public sealed partial class MainWindow
         slot.Scrim.Background = new SolidColorBrush(Color.FromArgb(alpha, c.R, c.G, c.B));
     }
 
-    internal static Brush TryThemeBrush(string key)
-    {
-        try
-        {
-            if (Application.Current.Resources[key] is Brush b) return b;
-        }
-        catch
-        {
-        }
-        return null;
-    }
-
     private AcrylicBrush CreateFallbackAcrylic()
     {
         bool dark = IsDarkTheme();

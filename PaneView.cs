@@ -127,6 +127,8 @@ internal sealed class PaneView
     private readonly TextBlock _tipShare;
     private readonly TextBlock _tipShareRoot;
     private readonly TextBlock _tipExtra;
+    private readonly List<TextBlock> _tipSecondaryTexts = new();
+    private TextBlock _emptySubtitle;
 
     private CanvasTextFormat _fmtFolderHeader;
     private CanvasTextFormat _fmtFileLabel;
@@ -320,6 +322,7 @@ internal sealed class PaneView
         void AddTipRow(int row, string label, out TextBlock value)
         {
             var lb = new TextBlock { Text = label, FontSize = 12, Foreground = sec };
+            _tipSecondaryTexts.Add(lb);
             Grid.SetRow(lb, row);
             tipGrid.Children.Add(lb);
             var vb = new TextBlock
@@ -570,7 +573,7 @@ internal sealed class PaneView
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 6, 0, 0),
         });
-        panel.Children.Add(new TextBlock
+        _emptySubtitle = new TextBlock
         {
             Text = "Rust 多线程极速扫描 · 矩形树图直观展示空间占用",
             FontSize = 13,
@@ -578,7 +581,8 @@ internal sealed class PaneView
             HorizontalAlignment = HorizontalAlignment.Center,
             TextAlignment = TextAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
-        });
+        };
+        panel.Children.Add(_emptySubtitle);
 
         drivePanel = new StackPanel
         {
@@ -735,6 +739,17 @@ internal sealed class PaneView
     public void OnThemeChanged()
     {
         _host.StyleHoverTip(HoverTip);
+        var sec = MainWindow.ThemeBrushStatic("TextFillColorSecondaryBrush");
+        if (_emptySubtitle != null) _emptySubtitle.Foreground = sec;
+        if (_tipKind != null) _tipKind.Foreground = MainWindow.ThemeBrushStatic("AccentTextFillColorPrimaryBrush");
+        if (_tipPath != null) _tipPath.Foreground = sec;
+        if (_tipExtra != null) _tipExtra.Foreground = sec;
+        foreach (var tb in _tipSecondaryTexts) tb.Foreground = sec;
+        if (_plusPreview == null)
+        {
+            ContentCard.Background = MainWindow.ThemeBrushStatic("CardBackgroundFillColorDefaultBrush");
+            ContentCard.BorderBrush = MainWindow.ThemeBrushStatic("CardStrokeColorDefaultBrush");
+        }
         Canvas.Invalidate();
     }
 
