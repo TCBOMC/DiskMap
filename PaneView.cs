@@ -200,6 +200,7 @@ internal sealed class PaneView
         PathBox.TextChanged += PathBox_TextChanged;
         PathBox.SuggestionChosen += PathBox_SuggestionChosen;
         PathBox.QuerySubmitted += PathBox_QuerySubmitted;
+        PathBox.GotFocus += (_, _) => _host.NotifyTextInputFocused();
         Grid.SetColumn(PathBox, 1);
         _toolbar.Children.Add(PathBox);
 
@@ -221,6 +222,7 @@ internal sealed class PaneView
             "SpaceSniffer 风格过滤：文件名掩码(* ?)；大小(> < >= <=，如 >100MB)；排除前缀 |；文件夹掩码 \\name；多项用 ; 分隔");
         FilterBox.TextChanged += FilterBox_TextChanged;
         FilterBox.KeyDown += FilterBox_KeyDown;
+        FilterBox.GotFocus += (_, _) => _host.NotifyTextInputFocused();
         Grid.SetColumn(FilterBox, 3);
         _toolbar.Children.Add(FilterBox);
 
@@ -390,6 +392,7 @@ internal sealed class PaneView
     private void AttachCanvas(CanvasControl canvas)
     {
         canvas.Draw += Canvas_Draw;
+        canvas.IsTabStop = true;
         canvas.Loaded += (_, _) =>
         {
             if (!ReferenceEquals(Canvas, canvas)) return;
@@ -1943,8 +1946,38 @@ internal sealed class PaneView
         if (State.View == null || State.View.Count == 0) return;
         var cp = e.GetCurrentPoint(Canvas);
         if (!cp.Properties.IsLeftButtonPressed) return;
+        // 点击树图后把键盘焦点交给画布，以便接收文件操作快捷键
+        Canvas.Focus(FocusState.Pointer);
         int idx = _layout.HitTest((float)cp.Position.X, (float)cp.Position.Y);
         SelectNode(idx >= 0 ? _layout.Boxes[idx].Node : -1);
+    }
+
+    // 画布键盘快捷键：Ctrl+X 剪切 / Ctrl+C 复制 / Ctrl+V 粘贴 / F2 重命名 / Delete 删除（与右键菜单一致）。
+    // 由 MainWindow 在窗口根节点统一接收 KeyDown 后分发给当前活动面板，不依赖 CanvasControl 是否持有键盘焦点。
+    internal bool HandleShortcut(VirtualKey key, bool ctrl)
+    {
+        if (_disposed || State.View == null || State.View.Count == 0) return false;
+        int sel = State.SelectedNode;
+        bool hasSel = sel >= 0 && sel < State.View.Count;
+        switch (key)
+        {
+            case VirtualKey.X when ctrl:
+                if (hasSel) { CutNode(sel); return true; }
+                break;
+            case VirtualKey.C when ctrl:
+                if (hasSel) { CopyNodeToClipboard(sel); return true; }
+                break;
+            case VirtualKey.V when ctrl:
+                PasteIntoCurrentDirectory();
+                return true;
+            case VirtualKey.F2:
+                if (hasSel) { RenameNode(sel); return true; }
+                break;
+            case VirtualKey.Delete:
+                if (hasSel) { DeleteNode(sel); return true; }
+                break;
+        }
+        return false;
     }
 
     private void Canvas_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
@@ -1968,6 +2001,7 @@ internal sealed class PaneView
     private void Canvas_RightTapped(object sender, RightTappedRoutedEventArgs e)
     {
         if (State.View == null || State.View.Count == 0) return;
+        Canvas.Focus(FocusState.Pointer);
         var pt = e.GetPosition(Canvas);
         int idx = _layout.HitTest((float)pt.X, (float)pt.Y);
         if (idx < 0) return;
@@ -2165,11 +2199,31 @@ internal sealed class PaneView
         }
     }
 
-    private async void PasteIntoNode(int node)
+    // 快捷键粘贴：选中文件夹则粘贴进该文件夹，否则粘贴到当前视图所在目录
+    private void PasteIntoCurrentDirectory()
+    {
+        if (State.View == null || State.View.Count == 0) return;
+        int sel = State.SelectedNode;
+        if (sel >= 0 && sel < State.View.Count && State.View.Data.GetNode(sel).IsDir)
+        {
+            PasteIntoNode(sel);
+            return;
+        }
+        int root = State.ViewRoot;
+        if (root < 0 || root >= State.View.Count) return;
+        PasteIntoDir(State.View.Data.GetPath(root));
+    }
+
+    private void PasteIntoNode(int node)
     {
         if (State.View == null || node < 0 || node >= State.View.Count) return;
         if (!State.View.Data.GetNode(node).IsDir) return;
-        string destDir = State.View.Data.GetPath(node);
+        PasteIntoDir(State.View.Data.GetPath(node));
+    }
+
+    private async void PasteIntoDir(string destDir)
+    {
+        if (_disposed) return;
         if (!FileClipboard.TryGetFiles(out string[] sources, out bool move) || sources.Length == 0)
         {
             _host.ShowMessage("无法粘贴", "剪贴板中没有可粘贴的文件或文件夹。", InfoBarSeverity.Warning);

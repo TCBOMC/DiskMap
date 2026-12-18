@@ -9,6 +9,7 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using XamlPath = Microsoft.UI.Xaml.Shapes.Path;
 using Windows.Graphics;
@@ -26,6 +27,8 @@ public sealed partial class MainWindow : Window
     private int _refreshFps;
     private bool _initialized;
     private bool _titleBarRootHooked;
+    // 上一次指针/焦点是否落在文本输入控件内；为 true 时不拦截文件操作快捷键，交给文本框自身处理
+    private bool _shortcutsBlockedByText;
     private double _backdropW = -1, _backdropLineY = -1, _backdropHoleX = double.NaN, _backdropHoleY = -1, _backdropHoleW = -1, _backdropHoleH = -1;
     private readonly DispatcherTimer _messageTimer;
     private MenuFlyout _settingsMenu;
@@ -60,6 +63,9 @@ public sealed partial class MainWindow : Window
 
         RootGrid.ActualThemeChanged += RootGrid_ActualThemeChanged;
         RootGrid.Loaded += RootGrid_Loaded;
+        // 文件操作快捷键统一挂在窗口根节点：无论焦点在画布、按钮还是其他控件上，KeyDown 都会冒泡到这里
+        RootGrid.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(RootGrid_AnyPointerPressed), true);
+        RootGrid.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(RootGrid_KeyDown), true);
         AppTitleBar.SizeChanged += (_, _) => FixTitleBarPadding();
         Tabs.LayoutUpdated += (_, _) => UpdateTabStripBackdrop();
         Tabs.SizeChanged += (_, _) => UpdateTabStripBackdrop();
@@ -156,6 +162,34 @@ public sealed partial class MainWindow : Window
                 DispatcherQueue.TryEnqueue(() => pane.StartScan(path));
             }
         }
+    }
+
+    private void RootGrid_AnyPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        _shortcutsBlockedByText = IsTextInput(e.OriginalSource as DependencyObject);
+    }
+
+    internal void NotifyTextInputFocused() => _shortcutsBlockedByText = true;
+
+    private static bool IsTextInput(DependencyObject d)
+    {
+        for (int i = 0; i < 32 && d != null; i++)
+        {
+            if (d is TextBox || d is PasswordBox || d is RichEditBox || d is AutoSuggestBox) return true;
+            d = VisualTreeHelper.GetParent(d);
+        }
+        return false;
+    }
+
+    // 文件操作快捷键（Ctrl+X/C/V、F2、Delete）：在窗口根节点接收后分发给当前活动面板
+    private void RootGrid_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (_shortcutsBlockedByText) return;
+        bool ctrl = (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control)
+            & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
+        var pane = ActivePane;
+        if (pane == null) return;
+        if (pane.HandleShortcut(e.Key, ctrl)) e.Handled = true;
     }
 
     // WinUI TitleBar 仅在自身尺寸/属性变化时重算 Passthrough（可交互）区域：
