@@ -264,6 +264,17 @@ public sealed partial class MainWindow
 
     private static void PlaceInSplit(Grid splitPanel, FrameworkElement existing, FrameworkElement added, SnapSide side)
     {
+        // 清除从旧父容器继承的行列/跨行列设置，避免嵌套分屏时元素被放到不存在的行列里
+        static void ResetGridPos(FrameworkElement fe)
+        {
+            Grid.SetRow(fe, 0);
+            Grid.SetColumn(fe, 0);
+            Grid.SetRowSpan(fe, 1);
+            Grid.SetColumnSpan(fe, 1);
+        }
+        ResetGridPos(existing);
+        ResetGridPos(added);
+
         splitPanel.ColumnSpacing = SplitPaneGap;
         splitPanel.RowSpacing = SplitPaneGap;
         if (side == SnapSide.Left || side == SnapSide.Right)
@@ -308,6 +319,12 @@ public sealed partial class MainWindow
         int index = parent.Children.IndexOf(leaf.Visual);
         if (index < 0) return;
 
+        // 在修改 leaf.Visual 的行列属性之前先记录原位置（支持容器套容器）
+        int origRow = Grid.GetRow(leaf.Visual);
+        int origCol = Grid.GetColumn(leaf.Visual);
+        int origRowSpan = Grid.GetRowSpan(leaf.Visual);
+        int origColSpan = Grid.GetColumnSpan(leaf.Visual);
+
         parent.Children.RemoveAt(index);
         var previewPane = new PaneView(this);
         previewPane.SetInputTexts(string.Empty, string.Empty);
@@ -315,11 +332,6 @@ public sealed partial class MainWindow
         var splitPanel = new Grid();
         PlaceInSplit(splitPanel, leaf.Visual, previewPane.Root, side);
 
-        // 记录并沿用原面板在父容器中的行列位置（支持容器套容器）
-        int origRow = Grid.GetRow(leaf.Visual);
-        int origCol = Grid.GetColumn(leaf.Visual);
-        int origRowSpan = Grid.GetRowSpan(leaf.Visual);
-        int origColSpan = Grid.GetColumnSpan(leaf.Visual);
         Grid.SetRow(splitPanel, origRow);
         Grid.SetColumn(splitPanel, origCol);
         Grid.SetRowSpan(splitPanel, origRowSpan);
