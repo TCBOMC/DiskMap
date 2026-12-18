@@ -137,6 +137,11 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
+        <!-- 标题栏白色背景层：从窗口顶部铺到标签条下方分割线，并在已激活标签的形状处镂空以透出云母背景 -->
+        <Canvas x:Name="TitleBackdropHost" Grid.Row="0" Grid.RowSpan="3" IsHitTestVisible="False">
+            <Path x:Name="TabStripBackdrop" Fill="White" />
+        </Canvas>
+
         <TitleBar
             x:Name="AppTitleBar"
             Grid.Row="0"
@@ -145,17 +150,24 @@
             IsBackButtonVisible="False"
             IsPaneToggleButtonVisible="False">
             <TitleBar.LeftHeader>
-                <TabView
-                    x:Name="Tabs"
-                    Height="44"
-                    VerticalAlignment="Center"
-                    IsAddTabButtonVisible="True"
-                    TabWidthMode="SizeToContent"
-                    CanReorderTabs="True"
-                    CanDragTabs="True"
-                    AddTabButtonClick="Tabs_AddTabButtonClick"
-                    TabCloseRequested="Tabs_TabCloseRequested"
-                    SelectionChanged="Tabs_SelectionChanged" />
+                <Grid x:Name="TabStripHost">
+                    <TabView
+                        x:Name="Tabs"
+                        Height="44"
+                        VerticalAlignment="Center"
+                        IsAddTabButtonVisible="True"
+                        TabWidthMode="SizeToContent"
+                        CanReorderTabs="True"
+                        CanDragTabs="True"
+                        AddTabButtonClick="Tabs_AddTabButtonClick"
+                        TabCloseRequested="Tabs_TabCloseRequested"
+                        SelectionChanged="Tabs_SelectionChanged">
+                        <TabView.Resources>
+                            <!-- 已激活标签背景改为透明，让云母背景透出（默认是 SolidBackgroundFillColorTertiary 实色） -->
+                            <SolidColorBrush x:Key="TabViewItemHeaderBackgroundSelected" Color="Transparent" />
+                        </TabView.Resources>
+                    </TabView>
+                </Grid>
             </TitleBar.LeftHeader>
             <TitleBar.RightHeader>
                 <Button

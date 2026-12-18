@@ -202,6 +202,7 @@ public sealed partial class MainWindow
 
     private void Tabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        DispatcherQueue.TryEnqueue(UpdateTabStripBackdrop);
         if (_switchingTab) return;
         if (Tabs.SelectedItem is not TabViewItem item) return;
         var ws = _tabs.Find(t => ReferenceEquals(t.Item, item));

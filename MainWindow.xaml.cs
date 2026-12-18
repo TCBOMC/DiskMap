@@ -24,6 +24,7 @@ public sealed partial class MainWindow : Window
     private int _refreshFps;
     private bool _initialized;
     private bool _titleBarRootHooked;
+    private double _backdropW = -1, _backdropLineY = -1, _backdropHoleX = double.NaN, _backdropHoleY = -1, _backdropHoleW = -1, _backdropHoleH = -1;
     private readonly DispatcherTimer _messageTimer;
     private MenuFlyout _settingsMenu;
     private readonly Dictionary<int, ToggleMenuFlyoutItem> _threadItems = new();
@@ -56,6 +57,8 @@ public sealed partial class MainWindow : Window
         RootGrid.ActualThemeChanged += RootGrid_ActualThemeChanged;
         RootGrid.Loaded += RootGrid_Loaded;
         AppTitleBar.SizeChanged += (_, _) => FixTitleBarPadding();
+        Tabs.LayoutUpdated += (_, _) => UpdateTabStripBackdrop();
+        Tabs.SizeChanged += (_, _) => UpdateTabStripBackdrop();
         Closed += MainWindow_Closed;
 
         _messageTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
@@ -129,6 +132,7 @@ public sealed partial class MainWindow : Window
     private void RootGrid_Loaded(object sender, RoutedEventArgs e)
     {
         FixTitleBarPadding();
+        UpdateTabStripBackdrop();
         ApplyCaptionButtonColors();
         if (!_titleBarRootHooked && RootGrid.XamlRoot != null)
         {
@@ -178,6 +182,102 @@ public sealed partial class MainWindow : Window
         catch
         {
         }
+    }
+
+    // 标题栏白色背景：整条标题栏宽度、从窗口顶部铺到标签条下方分割线，并在已激活标签的形状处镂空以透出云母背景。
+    // 镂空形状直接取已激活 TabViewItem 的 SelectedBackgroundPath 几何（含顶部圆角与底部外扩圆角）。
+    private void UpdateTabStripBackdrop()
+    {
+        try
+        {
+            if (TabStripBackdrop == null || Tabs == null || RootGrid == null) return;
+            double w = RootGrid.ActualWidth;
+            if (w <= 0) return;
+
+            double lineY = -1;
+            if (FindDescendantByName(Tabs, "LeftBottomBorderLine") is FrameworkElement line && line.ActualHeight > 0)
+            {
+                var lb = line.TransformToVisual(RootGrid).TransformBounds(new Windows.Foundation.Rect(0, 0, line.ActualWidth, line.ActualHeight));
+                lineY = lb.Y + lb.Height;
+            }
+            if (lineY <= 0)
+            {
+                var tb = Tabs.TransformToVisual(RootGrid).TransformBounds(new Windows.Foundation.Rect(0, 0, Tabs.ActualWidth, Tabs.ActualHeight));
+                lineY = tb.Y + tb.Height;
+            }
+            if (lineY <= 0) return;
+
+            Geometry hole = null;
+            double hx = double.NaN, hy = 0, hw = 0, hh = 0;
+            if (Tabs.SelectedItem is TabViewItem item && item.ActualWidth > 0)
+            {
+                var b = item.TransformToVisual(RootGrid).TransformBounds(new Windows.Foundation.Rect(0, 0, item.ActualWidth, item.ActualHeight));
+                double l = b.X - 4, r = b.X + b.Width + 4, top = b.Y, bottom = b.Y + b.Height;
+                hole = BuildTabHoleGeometry(l, top, r, bottom, 8, 4);
+                hx = l; hy = top; hw = r - l; hh = bottom - top;
+            }
+
+            bool same = Math.Abs(w - _backdropW) < 0.25 && Math.Abs(lineY - _backdropLineY) < 0.25
+                && ((double.IsNaN(hx) && double.IsNaN(_backdropHoleX))
+                    || (Math.Abs(hx - _backdropHoleX) < 0.25 && Math.Abs(hy - _backdropHoleY) < 0.25
+                        && Math.Abs(hw - _backdropHoleW) < 0.25 && Math.Abs(hh - _backdropHoleH) < 0.25));
+            if (same) return;
+            _backdropW = w;
+            _backdropLineY = lineY;
+            _backdropHoleX = hx;
+            _backdropHoleY = hy;
+            _backdropHoleW = hw;
+            _backdropHoleH = hh;
+
+            var group = new GeometryGroup { FillRule = FillRule.EvenOdd };
+            group.Children.Add(new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, w, lineY) });
+            if (hole != null)
+            {
+                group.Children.Add(hole);
+                // 镂空形状超出分割线的部分再覆盖一次，使其在 EvenOdd 下恢复为不填充
+                if (hy + hh > lineY + 0.1)
+                    group.Children.Add(new RectangleGeometry { Rect = new Windows.Foundation.Rect(hx, lineY, hw, hy + hh - lineY) });
+            }
+            TabStripBackdrop.Data = group;
+        }
+        catch
+        {
+        }
+    }
+
+    // 与 WinUI TabViewItem 选中背景（TabViewItem::UpdateTabGeometry）一致的几何：
+    // 顶部左右圆角 lc（OverlayCornerRadius.TopLeft=8），底部左右为半径 4 的外扩圆角，水平方向各外扩 4px。
+    private static Geometry BuildTabHoleGeometry(double l, double top, double r, double bottom, double lc, double bottomRadius)
+    {
+        var figure = new PathFigure
+        {
+            StartPoint = new Windows.Foundation.Point(l, bottom),
+            IsClosed = true,
+        };
+        var segs = figure.Segments;
+        segs.Add(new ArcSegment { Point = new Windows.Foundation.Point(l + bottomRadius, bottom - bottomRadius), Size = new Windows.Foundation.Size(bottomRadius, bottomRadius), SweepDirection = SweepDirection.Counterclockwise });
+        segs.Add(new LineSegment { Point = new Windows.Foundation.Point(l + bottomRadius, top + lc) });
+        segs.Add(new ArcSegment { Point = new Windows.Foundation.Point(l + bottomRadius + lc, top), Size = new Windows.Foundation.Size(lc, lc), SweepDirection = SweepDirection.Clockwise });
+        segs.Add(new LineSegment { Point = new Windows.Foundation.Point(r - bottomRadius - lc, top) });
+        segs.Add(new ArcSegment { Point = new Windows.Foundation.Point(r - bottomRadius, top + lc), Size = new Windows.Foundation.Size(lc, lc), SweepDirection = SweepDirection.Clockwise });
+        segs.Add(new LineSegment { Point = new Windows.Foundation.Point(r - bottomRadius, bottom - bottomRadius) });
+        segs.Add(new ArcSegment { Point = new Windows.Foundation.Point(r, bottom), Size = new Windows.Foundation.Size(bottomRadius, bottomRadius), SweepDirection = SweepDirection.Counterclockwise });
+        var geometry = new PathGeometry();
+        geometry.Figures.Add(figure);
+        return geometry;
+    }
+
+    private static DependencyObject FindDescendantByName(DependencyObject root, string name)
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is FrameworkElement fe && fe.Name == name) return child;
+            var found = FindDescendantByName(child, name);
+            if (found != null) return found;
+        }
+        return null;
     }
 
     private void ApplyCaptionButtonColors()
