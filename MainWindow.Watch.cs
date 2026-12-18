@@ -223,7 +223,6 @@ public sealed partial class MainWindow
         if (active)
         {
             RebuildLayout();
-            UpdateBreadcrumb();
             UpdateNavButtons();
             UpdateStatusAfterScan();
         }
@@ -249,7 +248,6 @@ public sealed partial class MainWindow
         if (ReferenceEquals(tab, _active))
         {
             RebuildLayout();
-            UpdateBreadcrumb();
             UpdateNavButtons();
             UpdateStatusAfterScan();
         }

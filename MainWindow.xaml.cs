@@ -28,12 +28,10 @@ public sealed partial class MainWindow : Window
     private readonly DispatcherTimer _resizeTimer;
     private readonly DispatcherTimer _messageTimer;
     private readonly TreemapLayout _layout = new();
-    private readonly List<int> _crumbNodes = new();
     private bool _pointerInCanvas;
     private uint _scanThreads;
     private int _refreshFps;
     private bool _initialized;
-    private bool _syncingDrive;
     private readonly List<Button> _driveQuickButtons = new();
     private double _driveQuickAvail = -1;
 
@@ -146,20 +144,6 @@ public sealed partial class MainWindow : Window
         found.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
         _drives.Clear();
         _drives.AddRange(found);
-        var names = new List<string>();
-        foreach (var d in _drives)
-        {
-            try
-            {
-                ulong free = (ulong)Math.Max(0L, d.AvailableFreeSpace);
-                names.Add($"{d.Name.TrimEnd('\\')}  ·  空闲 {Fmt.Human(free)}");
-            }
-            catch
-            {
-                names.Add(d.Name);
-            }
-        }
-        DriveCombo.ItemsSource = names;
 
         _driveQuickButtons.Clear();
         foreach (var d in _drives)
@@ -229,7 +213,6 @@ public sealed partial class MainWindow : Window
         if (sender is FrameworkElement fe && fe.Tag is string path)
         {
             PathBox.Text = path;
-            SyncDriveComboWithPath();
             StartScan(path);
         }
     }
@@ -239,11 +222,9 @@ public sealed partial class MainWindow : Window
         if (_initialized) return;
         _initialized = true;
         LayoutDriveQuickPanel(true);
-        SyncDriveComboWithPath();
         if (!string.IsNullOrWhiteSpace(App.StartupPath))
         {
             PathBox.Text = App.StartupPath;
-            SyncDriveComboWithPath();
             string path = App.StartupPath;
             DispatcherQueue.TryEnqueue(() => StartScan(path));
         }
@@ -312,33 +293,6 @@ public sealed partial class MainWindow : Window
                 Foreground = fg,
             });
             LegendPanel.Children.Add(sp);
-        }
-    }
-
-    private void SyncDriveComboWithPath()
-    {
-        string root = ScanSession.NormalizeRoot(PathBox.Text ?? string.Empty);
-        int idx = -1;
-        for (int i = 0; i < _drives.Count; i++)
-        {
-            if (string.Equals(ScanSession.NormalizeRoot(_drives[i].Name), root, StringComparison.OrdinalIgnoreCase))
-            {
-                idx = i;
-                break;
-            }
-        }
-        _syncingDrive = true;
-        DriveCombo.SelectedIndex = idx;
-        _syncingDrive = false;
-    }
-
-    private void DriveCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_syncingDrive) return;
-        int idx = DriveCombo.SelectedIndex;
-        if (idx >= 0 && idx < _drives.Count)
-        {
-            PathBox.Text = _drives[idx].Name;
         }
     }
 
@@ -455,7 +409,6 @@ public sealed partial class MainWindow : Window
             if (folder != null)
             {
                 PathBox.Text = folder.Path;
-                SyncDriveComboWithPath();
             }
         }
         catch (Exception ex)
@@ -507,7 +460,6 @@ public sealed partial class MainWindow : Window
             _selectedNode = -1;
         }
         RebuildLayout();
-        UpdateBreadcrumb();
         UpdateNavButtons();
         UpdateStatusAfterScan();
         _settings.LastFilter = FilterBox.Text ?? string.Empty;
@@ -548,7 +500,6 @@ public sealed partial class MainWindow : Window
         DisposeScanData();
 
         PathBox.Text = root;
-        SyncDriveComboWithPath();
         T.PathInput = root;
         T.RootPath = root;
         T.FilterText = FilterBox.Text ?? string.Empty;
@@ -574,11 +525,9 @@ public sealed partial class MainWindow : Window
         _view.BeginLive(_live, _filter, 1024);
         _viewRoot = 0;
         _navBack.Clear();
-        _crumbNodes.Clear();
         _selectedNode = -1;
         _hoverBoxIndex = -1;
         _pointerInCanvas = false;
-        PathBar.ItemsSource = Array.Empty<string>();
         HideHoverTip();
         SetScanningUi(true, root);
         T.LatestStatus = $"正在扫描 {root} ...";
@@ -602,12 +551,10 @@ public sealed partial class MainWindow : Window
         _layout.Boxes.Clear();
         _viewRoot = 0;
         _navBack.Clear();
-        _crumbNodes.Clear();
         _selectedNode = -1;
         _hoverBoxIndex = -1;
         _pointerInCanvas = false;
         _filter = FilterSpec.Empty;
-        PathBar.ItemsSource = Array.Empty<string>();
         HideHoverTip();
     }
 
@@ -621,7 +568,6 @@ public sealed partial class MainWindow : Window
         ScanButton.IsEnabled = !scanning;
         CancelButton.IsEnabled = true;
         CancelButton.Visibility = scanning ? Visibility.Visible : Visibility.Collapsed;
-        DriveCombo.IsEnabled = !scanning;
         PathBox.IsEnabled = !scanning;
         BrowseButton.IsEnabled = !scanning;
         FilterBox.IsEnabled = !scanning;
@@ -695,7 +641,6 @@ public sealed partial class MainWindow : Window
         _viewRoot = node;
         _selectedNode = -1;
         RebuildLayout();
-        UpdateBreadcrumb();
         UpdateNavButtons();
         UpdateStatusRightView();
     }
@@ -709,7 +654,6 @@ public sealed partial class MainWindow : Window
         _viewRoot = prev;
         _selectedNode = -1;
         RebuildLayout();
-        UpdateBreadcrumb();
         UpdateNavButtons();
         UpdateStatusRightView();
     }
@@ -745,40 +689,6 @@ public sealed partial class MainWindow : Window
             StatusRight.Text = $"当前视图：{_view.Data.GetName(_viewRoot)}（占根目录 {Fmt.Percent(_view.Disk[_viewRoot], _view.Disk[0])}）";
         else
             StatusRight.Text = string.Empty;
-    }
-
-    private void UpdateBreadcrumb()
-    {
-        if (_view == null || _view.Count == 0 || _viewRoot < 0 || _viewRoot >= _view.Count)
-        {
-            PathBar.ItemsSource = Array.Empty<string>();
-            _crumbNodes.Clear();
-            return;
-        }
-        var chain = new List<int>();
-        int cur = _viewRoot;
-        int guard = 0;
-        while (cur >= 0 && guard++ < 4096)
-        {
-            chain.Add(cur);
-            if (cur == 0) break;
-            cur = _view.Data.GetNode(cur).Parent;
-        }
-        chain.Reverse();
-        _crumbNodes.Clear();
-        var labels = new List<string>(chain.Count);
-        foreach (int n in chain)
-        {
-            _crumbNodes.Add(n);
-            labels.Add(_view.Data.GetName(n));
-        }
-        PathBar.ItemsSource = labels;
-    }
-
-    private void PathBar_ItemClicked(BreadcrumbBar sender, BreadcrumbBarItemClickedEventArgs args)
-    {
-        int idx = args.Index;
-        if (idx >= 0 && idx < _crumbNodes.Count) NavigateTo(_crumbNodes[idx], true);
     }
 
     private void HideDetailsPane()

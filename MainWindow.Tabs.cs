@@ -182,14 +182,12 @@ public sealed partial class MainWindow
         PathBox.Text = tab.PathInput ?? string.Empty;
         FilterBox.Text = tab.FilterText ?? string.Empty;
         _switchingTab = false;
-        SyncDriveComboWithPath();
 
         if (tab.View != null)
         {
             EmptyState.Visibility = Visibility.Collapsed;
             SetScanningUi(tab.Scanning, tab.RootPath);
             RebuildLayout();
-            UpdateBreadcrumb();
             UpdateNavButtons();
             if (tab.Scanning)
             {
@@ -214,13 +212,10 @@ public sealed partial class MainWindow
             CancelButton.Visibility = Visibility.Collapsed;
             CancelButton.IsEnabled = true;
             ScanButton.IsEnabled = true;
-            DriveCombo.IsEnabled = true;
             PathBox.IsEnabled = true;
             BrowseButton.IsEnabled = true;
             FilterBox.IsEnabled = true;
             EmptyState.Visibility = Visibility.Visible;
-            PathBar.ItemsSource = Array.Empty<string>();
-            _crumbNodes.Clear();
             _layout.Boxes.Clear();
             BackButton.IsEnabled = false;
             UpButton.IsEnabled = false;
@@ -320,8 +315,6 @@ public sealed partial class MainWindow
         if (ReferenceEquals(tab, _active))
         {
             _layout.Boxes.Clear();
-            _crumbNodes.Clear();
-            PathBar.ItemsSource = Array.Empty<string>();
             _hoverBoxIndex = -1;
             _pointerInCanvas = false;
             HideHoverTip();
@@ -419,7 +412,6 @@ public sealed partial class MainWindow
                     if (active)
                     {
                         RebuildLayout();
-                        UpdateBreadcrumb();
                         UpdateNavButtons();
                         UpdateStatusRightView();
                     }
@@ -513,7 +505,6 @@ public sealed partial class MainWindow
         {
             SetScanningUi(false, null);
             RebuildLayout();
-            UpdateBreadcrumb();
             UpdateNavButtons();
             UpdateStatusAfterScan();
             _settings.LastFilter = tab.FilterText ?? string.Empty;
