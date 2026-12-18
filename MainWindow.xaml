@@ -399,51 +399,54 @@
                 VerticalAlignment="Top"
                 MinWidth="300"
                 MaxWidth="440"
-                Padding="14,10,8,10"
                 CornerRadius="8"
                 BorderThickness="1">
                 <Border.RenderTransform>
                     <TranslateTransform x:Name="ToastTransformA" />
                 </Border.RenderTransform>
-                <Grid ColumnSpacing="10">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <FontIcon
-                        x:Name="ToastIconA"
-                        Grid.Column="0"
-                        Glyph="&#xE946;"
-                        FontSize="18"
-                        VerticalAlignment="Top"
-                        Margin="0,1,0,0" />
-                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                        <TextBlock
-                            x:Name="ToastTitleA"
-                            FontSize="13"
-                            FontWeight="SemiBold"
-                            TextTrimming="CharacterEllipsis" />
-                        <TextBlock
-                            x:Name="ToastMessageA"
-                            FontSize="12"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            TextWrapping="Wrap" />
-                    </StackPanel>
-                    <Button
-                        Grid.Column="2"
-                        Width="28"
-                        Height="28"
-                        Padding="0"
-                        VerticalAlignment="Top"
-                        HorizontalContentAlignment="Center"
-                        VerticalContentAlignment="Center"
-                        Background="Transparent"
-                        BorderThickness="0"
-                        Click="ToastClose_Click"
-                        ToolTipService.ToolTip="关闭">
-                        <FontIcon Glyph="&#xE711;" FontSize="10" />
-                    </Button>
+                <Grid>
+                    <!-- 加深底层：保留亚克力背景，在其上叠一层按通知类型着色的半透明遮罩 -->
+                    <Border x:Name="ToastScrimA" CornerRadius="7" Background="Transparent" />
+                    <Grid Margin="14,10,8,10" ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <FontIcon
+                            x:Name="ToastIconA"
+                            Grid.Column="0"
+                            Glyph="&#xE946;"
+                            FontSize="18"
+                            VerticalAlignment="Top"
+                            Margin="0,1,0,0" />
+                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock
+                                x:Name="ToastTitleA"
+                                FontSize="13"
+                                FontWeight="SemiBold"
+                                TextTrimming="CharacterEllipsis" />
+                            <TextBlock
+                                x:Name="ToastMessageA"
+                                FontSize="12"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                        <Button
+                            Grid.Column="2"
+                            Width="28"
+                            Height="28"
+                            Padding="0"
+                            VerticalAlignment="Top"
+                            HorizontalContentAlignment="Center"
+                            VerticalContentAlignment="Center"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Click="ToastClose_Click"
+                            ToolTipService.ToolTip="关闭">
+                            <FontIcon Glyph="&#xE711;" FontSize="10" />
+                        </Button>
+                    </Grid>
                 </Grid>
             </Border>
             <Border
@@ -453,51 +456,53 @@
                 VerticalAlignment="Top"
                 MinWidth="300"
                 MaxWidth="440"
-                Padding="14,10,8,10"
                 CornerRadius="8"
                 BorderThickness="1">
                 <Border.RenderTransform>
                     <TranslateTransform x:Name="ToastTransformB" />
                 </Border.RenderTransform>
-                <Grid ColumnSpacing="10">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <FontIcon
-                        x:Name="ToastIconB"
-                        Grid.Column="0"
-                        Glyph="&#xE946;"
-                        FontSize="18"
-                        VerticalAlignment="Top"
-                        Margin="0,1,0,0" />
-                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                        <TextBlock
-                            x:Name="ToastTitleB"
-                            FontSize="13"
-                            FontWeight="SemiBold"
-                            TextTrimming="CharacterEllipsis" />
-                        <TextBlock
-                            x:Name="ToastMessageB"
-                            FontSize="12"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            TextWrapping="Wrap" />
-                    </StackPanel>
-                    <Button
-                        Grid.Column="2"
-                        Width="28"
-                        Height="28"
-                        Padding="0"
-                        VerticalAlignment="Top"
-                        HorizontalContentAlignment="Center"
-                        VerticalContentAlignment="Center"
-                        Background="Transparent"
-                        BorderThickness="0"
-                        Click="ToastClose_Click"
-                        ToolTipService.ToolTip="关闭">
-                        <FontIcon Glyph="&#xE711;" FontSize="10" />
-                    </Button>
+                <Grid>
+                    <Border x:Name="ToastScrimB" CornerRadius="7" Background="Transparent" />
+                    <Grid Margin="14,10,8,10" ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <FontIcon
+                            x:Name="ToastIconB"
+                            Grid.Column="0"
+                            Glyph="&#xE946;"
+                            FontSize="18"
+                            VerticalAlignment="Top"
+                            Margin="0,1,0,0" />
+                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock
+                                x:Name="ToastTitleB"
+                                FontSize="13"
+                                FontWeight="SemiBold"
+                                TextTrimming="CharacterEllipsis" />
+                            <TextBlock
+                                x:Name="ToastMessageB"
+                                FontSize="12"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                        <Button
+                            Grid.Column="2"
+                            Width="28"
+                            Height="28"
+                            Padding="0"
+                            VerticalAlignment="Top"
+                            HorizontalContentAlignment="Center"
+                            VerticalContentAlignment="Center"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Click="ToastClose_Click"
+                            ToolTipService.ToolTip="关闭">
+                            <FontIcon Glyph="&#xE711;" FontSize="10" />
+                        </Button>
+                    </Grid>
                 </Grid>
             </Border>
         </Grid>

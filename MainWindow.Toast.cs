@@ -14,11 +14,13 @@ public sealed partial class MainWindow
     private sealed class ToastSlot
     {
         public Border Card;
+        public Border Scrim;
         public TranslateTransform Transform;
         public FontIcon Icon;
         public TextBlock Title;
         public TextBlock Message;
         public Storyboard Anim;
+        public InfoBarSeverity Severity;
         public bool Exiting;
     }
 
@@ -32,6 +34,7 @@ public sealed partial class MainWindow
         _toastA = new ToastSlot
         {
             Card = ToastCardA,
+            Scrim = ToastScrimA,
             Transform = ToastTransformA,
             Icon = ToastIconA,
             Title = ToastTitleA,
@@ -40,6 +43,7 @@ public sealed partial class MainWindow
         _toastB = new ToastSlot
         {
             Card = ToastCardB,
+            Scrim = ToastScrimB,
             Transform = ToastTransformB,
             Icon = ToastIconB,
             Title = ToastTitleB,
@@ -61,7 +65,17 @@ public sealed partial class MainWindow
         {
             slot.Card.Background = bg;
             if (border != null) slot.Card.BorderBrush = border;
+            // 在亚克力背景之上叠一层对应语义色（成功绿/失败红/警告黄/信息蓝）的半透明着色，
+            // 让卡片底色按通知类型呈现不同色调且不替换原笔刷
+            ApplyToastScrim(slot, slot.Severity);
         }
+    }
+
+    private void ApplyToastScrim(ToastSlot slot, InfoBarSeverity severity)
+    {
+        Color c = ToastSeverityColor(severity);
+        byte alpha = IsDarkTheme() ? (byte)0x24 : (byte)0x1A;
+        slot.Scrim.Background = new SolidColorBrush(Color.FromArgb(alpha, c.R, c.G, c.B));
     }
 
     private static Brush TryThemeBrush(string key)
@@ -78,7 +92,7 @@ public sealed partial class MainWindow
 
     private AcrylicBrush CreateFallbackAcrylic()
     {
-        bool dark = RootGrid.ActualTheme == ElementTheme.Dark;
+        bool dark = IsDarkTheme();
         Color tint = dark ? Color.FromArgb(255, 0x2B, 0x2B, 0x2B) : Color.FromArgb(255, 0xFC, 0xFC, 0xFC);
         return new AcrylicBrush
         {
@@ -115,6 +129,8 @@ public sealed partial class MainWindow
             _ => "\uE946",
         };
         incoming.Icon.Foreground = ToastSeverityBrush(severity);
+        incoming.Severity = severity;
+        ApplyToastScrim(incoming, severity);
 
         incoming.Card.Visibility = Visibility.Visible;
         incoming.Card.Measure(new Size(440, double.PositiveInfinity));
@@ -248,15 +264,14 @@ public sealed partial class MainWindow
         try { anim.Stop(); } catch { /* already stopped */ }
     }
 
-    private static Brush ToastSeverityBrush(InfoBarSeverity severity)
+    private static Color ToastSeverityColor(InfoBarSeverity severity) => severity switch
     {
-        Color c = severity switch
-        {
-            InfoBarSeverity.Success => Color.FromArgb(255, 0x6C, 0xCB, 0x5F),
-            InfoBarSeverity.Warning => Color.FromArgb(255, 0xF7, 0xB5, 0x00),
-            InfoBarSeverity.Error => Color.FromArgb(255, 0xFF, 0x6B, 0x6B),
-            _ => Color.FromArgb(255, 0x60, 0xCD, 0xFF),
-        };
-        return new SolidColorBrush(c);
-    }
+        InfoBarSeverity.Success => Color.FromArgb(255, 0x6C, 0xCB, 0x5F),
+        InfoBarSeverity.Warning => Color.FromArgb(255, 0xF7, 0xB5, 0x00),
+        InfoBarSeverity.Error => Color.FromArgb(255, 0xFF, 0x6B, 0x6B),
+        _ => Color.FromArgb(255, 0x60, 0xCD, 0xFF),
+    };
+
+    private static Brush ToastSeverityBrush(InfoBarSeverity severity) =>
+        new SolidColorBrush(ToastSeverityColor(severity));
 }

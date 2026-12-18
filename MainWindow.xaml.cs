@@ -282,9 +282,12 @@ public sealed partial class MainWindow : Window
     private void ApplyHoverTipPalette()
     {
         var pal = _palette ?? TreemapPalette.Create(IsDarkTheme());
-        var bg = pal.TooltipBg;
-        HoverTip.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, bg.R, bg.G, bg.B));
-        HoverTip.BorderBrush = new SolidColorBrush(pal.TooltipBorder);
+        // 与右键菜单（FlyoutPresenterBackground）使用同一套系统亚克力笔刷
+        HoverTip.Background = TryThemeBrush("AcrylicInAppFillColorDefaultBrush")
+                              ?? TryThemeBrush("AcrylicBackgroundFillColorDefaultBrush")
+                              ?? CreateFallbackAcrylic();
+        HoverTip.BorderBrush = TryThemeBrush("SurfaceStrokeColorFlyoutBrush")
+                               ?? new SolidColorBrush(pal.TooltipBorder);
     }
 
     private void UpdateLegend()
