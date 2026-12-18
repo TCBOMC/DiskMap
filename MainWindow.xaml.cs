@@ -51,6 +51,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        InitSplitHost();
         HoverLog("=== session start ===");
         _settings = AppSettings.Load();
         RootGrid.RequestedTheme = _settings.Theme == 1 ? ElementTheme.Light

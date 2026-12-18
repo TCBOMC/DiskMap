@@ -262,16 +262,16 @@
             </Button>
         </Grid>
 
-        <!-- Main area -->
-        <Border
-            x:Name="CanvasCard"
-            Grid.Row="2"
-            Margin="12,0,12,8"
-            CornerRadius="8"
-            BorderThickness="1"
-            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
-            <Grid>
+        <!-- Main area: split container host -->
+        <Grid x:Name="SplitHost" Grid.Row="2" Margin="12,0,12,8">
+            <Grid x:Name="SplitRoot">
+            <Border
+                x:Name="CanvasCard"
+                CornerRadius="8"
+                BorderThickness="1"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+                <Grid>
                 <win2d:CanvasControl
                     x:Name="TreemapCanvas"
                     Draw="TreemapCanvas_Draw"
@@ -381,7 +381,44 @@
                         Margin="0,4,0,0" />
                 </StackPanel>
             </Grid>
-        </Border>
+            </Border>
+            </Grid>
+
+            <!-- 分屏贴靠预览：半透明圆角矩形 -->
+            <Border
+                x:Name="SnapPreview"
+                Visibility="Collapsed"
+                IsHitTestVisible="False"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Top"
+                CornerRadius="8"
+                Background="#3860CDFF"
+                BorderBrush="#CC60CDFF"
+                BorderThickness="2" />
+
+            <!-- 分屏模式输入层：拦截点击以确认/取消贴靠 -->
+            <Grid
+                x:Name="SplitInputOverlay"
+                Visibility="Collapsed"
+                Background="Transparent"
+                PointerPressed="SplitOverlay_PointerPressed" />
+        </Grid>
+
+        <!-- 分屏跟随鼠标的浮层（可超出主窗口） -->
+        <Popup
+            x:Name="SplitGhostPopup"
+            ShouldConstrainToRootBounds="False"
+            IsLightDismissEnabled="False">
+            <Border
+                x:Name="SplitGhost"
+                Width="240"
+                Height="160"
+                IsHitTestVisible="False"
+                CornerRadius="10"
+                Background="#3860CDFF"
+                BorderBrush="#CC60CDFF"
+                BorderThickness="2" />
+        </Popup>
 
         <!-- Status bar -->
         <Grid Grid.Row="3" Margin="16,0,16,9" ColumnSpacing="10">

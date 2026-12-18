@@ -116,6 +116,8 @@ public sealed partial class MainWindow
             tab.SplitButton.HorizontalContentAlignment = HorizontalAlignment.Center;
             tab.SplitButton.VerticalContentAlignment = VerticalAlignment.Center;
         }
+        tab.SplitButton.Click += SplitButton_Click;
+        tab.SplitButton.PointerPressed += (_, _) => _splitButtonPressed = true;
         tab.Item.Header = root;
     }
 
