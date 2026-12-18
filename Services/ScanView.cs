@@ -3,25 +3,26 @@ using System;
 namespace DiskMap.Services;
 
 /// <summary>
-/// Filtered size view over scan data (final result or live mirror). Arrays are indexed by
+/// Filtered size view over scan data (final result or live mirror). Values are indexed by
 /// node index; parent always precedes children, so totals propagate along parent links.
-/// Live scans use SyncLive() to ingest appended nodes incrementally.
+/// Live scans use SyncLive() to ingest appended nodes incrementally. Storage is chunked so
+/// growth never copies large arrays.
 /// </summary>
-public sealed unsafe class ScanView
+public sealed class ScanView
 {
-    private ulong[] _size = Array.Empty<ulong>();
-    private ulong[] _disk = Array.Empty<ulong>();
-    private ulong[] _files = Array.Empty<ulong>();
-    private byte[] _excluded = Array.Empty<byte>();
-    private byte[] _incDir = Array.Empty<byte>();
+    private readonly ChunkedArray<ulong> _size = new();
+    private readonly ChunkedArray<ulong> _disk = new();
+    private readonly ChunkedArray<ulong> _files = new();
+    private readonly ChunkedArray<byte> _excluded = new();
+    private readonly ChunkedArray<byte> _incDir = new();
     private int _count;
 
     public IScanData Data { get; private set; }
     public int Count => _count;
-    public ulong[] Size => _size;
-    public ulong[] Disk => _disk;
-    public ulong[] Files => _files;
-    public byte[] Excluded => _excluded;
+    public ChunkedArray<ulong> Size => _size;
+    public ChunkedArray<ulong> Disk => _disk;
+    public ChunkedArray<ulong> Files => _files;
+    public ChunkedArray<byte> Excluded => _excluded;
     public FilterSpec Filter { get; private set; } = FilterSpec.Empty;
     public bool IsFiltered => !Filter.IsEmpty;
 
@@ -57,30 +58,29 @@ public sealed unsafe class ScanView
 
     private void EnsureCapacity(int need)
     {
-        if (need <= _size.Length) return;
-        int cap = Math.Max(need, Math.Max(1024, _size.Length * 2));
-        Array.Resize(ref _size, cap);
-        Array.Resize(ref _disk, cap);
-        Array.Resize(ref _files, cap);
-        Array.Resize(ref _excluded, cap);
-        Array.Resize(ref _incDir, cap);
+        _size.EnsureCapacity(need);
+        _disk.EnsureCapacity(need);
+        _files.EnsureCapacity(need);
+        _excluded.EnsureCapacity(need);
+        _incDir.EnsureCapacity(need);
     }
 
     private void FillUnfiltered()
     {
-        DmNode* np = Data.NodePtr;
+        var data = Data;
         var size = _size;
         var disk = _disk;
         var files = _files;
+        var excl = _excluded;
         int count = _count;
         for (int i = 0; i < count; i++)
         {
-            DmNode n = np[i];
+            ref readonly DmNode n = ref data.GetNode(i);
             bool deleted = (n.Flags & MutableScanData.FlagDeleted) != 0;
             size[i] = n.Size;
             disk[i] = n.Disk;
             files[i] = n.FileCount;
-            _excluded[i] = deleted ? (byte)1 : (byte)0;
+            excl[i] = deleted ? (byte)1 : (byte)0;
         }
     }
 
@@ -100,7 +100,7 @@ public sealed unsafe class ScanView
 
     private void FillFiltered(FilterSpec spec)
     {
-        DmNode* np = Data.NodePtr;
+        var data = Data;
         var size = _size;
         var disk = _disk;
         var files = _files;
@@ -115,11 +115,11 @@ public sealed unsafe class ScanView
         disk[0] = 0;
         files[0] = 0;
         if (needInc)
-            incDir[0] = (byte)(spec.DirMatchesInclude(Data.GetName(0)) ? 1 : 0);
+            incDir[0] = (byte)(spec.DirMatchesInclude(data.GetName(0)) ? 1 : 0);
 
         for (int i = 1; i < count; i++)
         {
-            DmNode n = np[i];
+            ref readonly DmNode n = ref data.GetNode(i);
             if ((n.Flags & MutableScanData.FlagDeleted) != 0)
             {
                 size[i] = 0;
@@ -142,7 +142,7 @@ public sealed unsafe class ScanView
                     if (needInc) incDir[i] = 1;
                     continue;
                 }
-                string name = Data.GetName(i);
+                string name = data.GetName(i);
                 excl[i] = (byte)(spec.DirExcluded(name) ? 1 : 0);
                 if (needInc)
                     incDir[i] = (byte)((incDir[parent] != 0 || spec.DirMatchesInclude(name)) ? 1 : 0);
@@ -158,7 +158,7 @@ public sealed unsafe class ScanView
                     continue;
                 }
                 excl[i] = 0;
-                bool ok = spec.FileMatches(Data.GetName(i), n.Size);
+                bool ok = spec.FileMatches(data.GetName(i), n.Size);
                 if (ok && needInc && incDir[parent] == 0) ok = false;
                 if (ok)
                 {
@@ -185,7 +185,7 @@ public sealed unsafe class ScanView
                 files[i] = 0;
                 continue;
             }
-            int p = np[i].Parent;
+            int p = data.GetNode(i).Parent;
             size[p] += size[i];
             disk[p] += disk[i];
             files[p] += files[i];
@@ -196,11 +196,11 @@ public sealed unsafe class ScanView
     public void SyncLive()
     {
         if (Data == null) return;
-        int newCount = Data.Count;
+        var data = Data;
+        int newCount = data.Count;
         int old = _count;
         if (newCount <= old) return;
         EnsureCapacity(newCount);
-        DmNode* np = Data.NodePtr;
         var size = _size;
         var disk = _disk;
         var files = _files;
@@ -213,7 +213,7 @@ public sealed unsafe class ScanView
         {
             for (int i = old; i < newCount; i++)
             {
-                DmNode n = np[i];
+                ref readonly DmNode n = ref data.GetNode(i);
                 excl[i] = 0;
                 if (n.IsDir)
                 {
@@ -222,16 +222,18 @@ public sealed unsafe class ScanView
                     files[i] = 0;
                     continue;
                 }
-                size[i] = n.Size;
-                disk[i] = n.Disk;
+                ulong ns = n.Size;
+                ulong nd = n.Disk;
+                size[i] = ns;
+                disk[i] = nd;
                 files[i] = 1;
                 int p = n.Parent;
                 while (p >= 0)
                 {
-                    size[p] += n.Size;
-                    disk[p] += n.Disk;
+                    size[p] += ns;
+                    disk[p] += nd;
                     files[p] += 1;
-                    p = np[p].Parent;
+                    p = data.GetNode(p).Parent;
                 }
             }
             _count = newCount;
@@ -240,14 +242,14 @@ public sealed unsafe class ScanView
 
         for (int i = old; i < newCount; i++)
         {
-            DmNode n = np[i];
+            ref readonly DmNode n = ref data.GetNode(i);
             if (i == 0)
             {
                 size[0] = 0;
                 disk[0] = 0;
                 files[0] = 0;
                 excl[0] = 0;
-                if (needInc) incDir[0] = (byte)(spec.DirMatchesInclude(Data.GetName(0)) ? 1 : 0);
+                if (needInc) incDir[0] = (byte)(spec.DirMatchesInclude(data.GetName(0)) ? 1 : 0);
                 continue;
             }
             int parent = n.Parent;
@@ -264,7 +266,7 @@ public sealed unsafe class ScanView
                 }
                 else
                 {
-                    string name = Data.GetName(i);
+                    string name = data.GetName(i);
                     excl[i] = (byte)(spec.DirExcluded(name) ? 1 : 0);
                     if (needInc)
                         incDir[i] = (byte)((incDir[parent] != 0 || spec.DirMatchesInclude(name)) ? 1 : 0);
@@ -274,7 +276,7 @@ public sealed unsafe class ScanView
             bool ok = !parentExcl;
             if (ok)
             {
-                string name = Data.GetName(i);
+                string name = data.GetName(i);
                 ok = spec.FileMatches(name, n.Size);
                 if (ok && needInc && incDir[parent] == 0) ok = false;
             }
@@ -287,16 +289,18 @@ public sealed unsafe class ScanView
                 continue;
             }
             excl[i] = 0;
-            size[i] = n.Size;
-            disk[i] = n.Disk;
+            ulong ns2 = n.Size;
+            ulong nd2 = n.Disk;
+            size[i] = ns2;
+            disk[i] = nd2;
             files[i] = 1;
             int a = parent;
             while (a >= 0)
             {
-                size[a] += n.Size;
-                disk[a] += n.Disk;
+                size[a] += ns2;
+                disk[a] += nd2;
                 files[a] += 1;
-                a = np[a].Parent;
+                a = data.GetNode(a).Parent;
             }
         }
         _count = newCount;

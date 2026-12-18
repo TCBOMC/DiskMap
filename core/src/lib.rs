@@ -125,10 +125,107 @@ pub struct DmDelta {
     pub total_nodes: u64,
 }
 
+// Chunked storage: appends never reallocate/copy existing data, so the scanner never holds
+// the live lock during a large memcpy (which used to stall the UI poll for hundreds of ms).
+const NODE_CHUNK: usize = 1 << 15; // 32768 nodes (~2 MB)
+const PATH_CHUNK: usize = 1 << 22; // 4 MB of path bytes
+
 #[derive(Default)]
 struct LiveState {
-    nodes: Vec<DmNode>,
-    paths: Vec<u8>,
+    node_chunks: Vec<Vec<DmNode>>,
+    node_len: usize,
+    path_chunks: Vec<Vec<u8>>,
+    path_len: usize,
+}
+
+impl LiveState {
+    fn node_count(&self) -> usize {
+        self.node_len
+    }
+
+    fn path_len(&self) -> usize {
+        self.path_len
+    }
+
+    fn push_node(&mut self, n: DmNode) -> u32 {
+        let idx = self.node_len;
+        if self.node_chunks.last().map_or(true, |c| c.len() >= NODE_CHUNK) {
+            self.node_chunks.push(Vec::with_capacity(NODE_CHUNK));
+        }
+        self.node_chunks.last_mut().unwrap().push(n);
+        self.node_len += 1;
+        idx as u32
+    }
+
+    fn push_path(&mut self, bytes: &[u8]) -> u64 {
+        let start = self.path_len;
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            if self.path_chunks.last().map_or(true, |c| c.len() >= PATH_CHUNK) {
+                self.path_chunks.push(Vec::with_capacity(PATH_CHUNK));
+            }
+            let chunk = self.path_chunks.last_mut().unwrap();
+            let room = PATH_CHUNK - chunk.len();
+            let take = room.min(rest.len());
+            chunk.extend_from_slice(&rest[..take]);
+            rest = &rest[take..];
+        }
+        self.path_len += bytes.len();
+        start as u64
+    }
+
+    fn node(&self, i: usize) -> &DmNode {
+        &self.node_chunks[i / NODE_CHUNK][i % NODE_CHUNK]
+    }
+
+    fn copy_nodes_from(&self, start: usize, out: &mut Vec<DmNode>) {
+        let mut i = start;
+        while i < self.node_len {
+            let chunk = &self.node_chunks[i / NODE_CHUNK];
+            let off = i % NODE_CHUNK;
+            let end = (off + (self.node_len - i)).min(chunk.len());
+            out.extend_from_slice(&chunk[off..end]);
+            i += end - off;
+        }
+    }
+
+    fn copy_paths_from(&self, start: usize, out: &mut Vec<u8>) {
+        let mut i = start;
+        while i < self.path_len {
+            let chunk = &self.path_chunks[i / PATH_CHUNK];
+            let off = i % PATH_CHUNK;
+            let end = (off + (self.path_len - i)).min(chunk.len());
+            out.extend_from_slice(&chunk[off..end]);
+            i += end - off;
+        }
+    }
+
+    fn copy_path_to(&self, offset: usize, len: usize, out: &mut Vec<u8>) {
+        let end_abs = offset + len;
+        let mut i = offset;
+        while i < end_abs {
+            let chunk = &self.path_chunks[i / PATH_CHUNK];
+            let off = i % PATH_CHUNK;
+            let end = (off + (end_abs - i)).min(chunk.len());
+            out.extend_from_slice(&chunk[off..end]);
+            i += end - off;
+        }
+    }
+
+    fn cmp_paths(&self, a_off: usize, a_len: usize, b_off: usize, b_len: usize) -> std::cmp::Ordering {
+        let n = a_len.min(b_len);
+        let mut k = 0usize;
+        while k < n {
+            let ca = &self.path_chunks[(a_off + k) / PATH_CHUNK][(a_off + k) % PATH_CHUNK..];
+            let cb = &self.path_chunks[(b_off + k) / PATH_CHUNK][(b_off + k) % PATH_CHUNK..];
+            let take = ca.len().min(cb.len()).min(n - k);
+            match ca[..take].cmp(&cb[..take]) {
+                std::cmp::Ordering::Equal => k += take,
+                ord => return ord,
+            }
+        }
+        a_len.cmp(&b_len)
+    }
 }
 
 struct Job {
@@ -368,11 +465,10 @@ fn worker(sh: Arc<ScanShared>, cluster: u64) {
             let depth = job.depth.saturating_add(1);
             let mut live = sh.live.lock().unwrap();
             for e in scanned.entries {
-                let id = live.nodes.len() as u32;
-                let offset = live.paths.len() as u64;
-                live.paths.extend_from_slice(e.path.as_bytes());
+                let id = live.node_count() as u32;
+                let offset = live.push_path(e.path.as_bytes());
                 let flags = if e.is_dir { FLAG_DIR } else { 0 };
-                live.nodes.push(DmNode {
+                live.push_node(DmNode {
                     path_offset: offset,
                     path_len: e.path.len() as u32,
                     flags,
@@ -409,11 +505,11 @@ fn worker(sh: Arc<ScanShared>, cluster: u64) {
 }
 
 fn build_tree(live: LiveState) -> (ScanOutput, u64, u64, u64, u64) {
-    let LiveState { nodes: src, paths: src_paths } = live;
-    let count = src.len();
+    let src = live;
+    let count = src.node_count();
     let mut parent: Vec<i32> = vec![-1; count];
     for i in 1..count {
-        parent[i] = src[i].parent;
+        parent[i] = src.node(i).parent;
     }
 
     let mut total_size: Vec<u64> = vec![0; count];
@@ -421,15 +517,16 @@ fn build_tree(live: LiveState) -> (ScanOutput, u64, u64, u64, u64) {
     let mut file_count: Vec<u64> = vec![0; count];
     let mut dir_count: Vec<u64> = vec![0; count];
     for i in 1..count {
-        if (src[i].flags & FLAG_DIR) != 0 {
+        let ni = src.node(i);
+        if (ni.flags & FLAG_DIR) != 0 {
             let mut p = parent[i];
             while p >= 0 {
                 dir_count[p as usize] += 1;
                 p = parent[p as usize];
             }
         } else {
-            let s = src[i].size;
-            let d = src[i].disk;
+            let s = ni.size;
+            let d = ni.disk;
             total_size[i] = s;
             total_disk[i] = d;
             file_count[i] = 1;
@@ -459,18 +556,22 @@ fn build_tree(live: LiveState) -> (ScanOutput, u64, u64, u64, u64) {
         cursor[p] += 1;
     }
     drop(cursor);
-    let path_of = |i: usize| -> &[u8] {
-        let n = &src[i];
-        let start = n.path_offset as usize;
-        &src_paths[start..start + n.path_len as usize]
-    };
     for p in 0..count {
         let (a, b) = (offset[p] as usize, offset[p + 1] as usize);
         if b - a > 1 {
             kids[a..b].sort_by(|&x, &y| {
+                let nx = src.node(x as usize);
+                let ny = src.node(y as usize);
                 total_disk[y as usize]
                     .cmp(&total_disk[x as usize])
-                    .then_with(|| path_of(x as usize).cmp(path_of(y as usize)))
+                    .then_with(|| {
+                        src.cmp_paths(
+                            nx.path_offset as usize,
+                            nx.path_len as usize,
+                            ny.path_offset as usize,
+                            ny.path_len as usize,
+                        )
+                    })
             });
         }
     }
@@ -507,16 +608,16 @@ fn build_tree(live: LiveState) -> (ScanOutput, u64, u64, u64, u64) {
     }
 
     let mut nodes: Vec<DmNode> = Vec::with_capacity(count);
-    let mut paths: Vec<u8> = Vec::with_capacity(src_paths.len());
+    let mut paths: Vec<u8> = Vec::with_capacity(src.path_len());
     for &orig in &order {
-        let bytes = path_of(orig as usize);
+        let oi = orig as usize;
+        let sn = src.node(oi);
         let path_offset = paths.len() as u64;
-        paths.extend_from_slice(bytes);
-        let mut flags = src[orig as usize].flags & FLAG_DIR;
+        src.copy_path_to(sn.path_offset as usize, sn.path_len as usize, &mut paths);
+        let mut flags = sn.flags & FLAG_DIR;
         if orig == 0 {
             flags |= FLAG_ROOT;
         }
-        let oi = orig as usize;
         let first_child = if child_total[oi] > 0 {
             final_of[kids[offset[oi] as usize] as usize] as i32
         } else {
@@ -529,7 +630,7 @@ fn build_tree(live: LiveState) -> (ScanOutput, u64, u64, u64, u64) {
         };
         nodes.push(DmNode {
             path_offset,
-            path_len: bytes.len() as u32,
+            path_len: sn.path_len,
             flags,
             parent: if orig == 0 { -1 } else { final_of[parent[oi] as usize] as i32 },
             first_child,
@@ -631,8 +732,8 @@ pub unsafe extern "C" fn dm_scan_start(
     let mut live = LiveState::default();
     if valid {
         let root_bytes = root.as_bytes();
-        live.paths.extend_from_slice(root_bytes);
-        live.nodes.push(DmNode {
+        live.push_path(root_bytes);
+        live.push_node(DmNode {
             path_offset: 0,
             path_len: root_bytes.len() as u32,
             flags: FLAG_DIR | FLAG_ROOT,
@@ -726,16 +827,16 @@ pub unsafe extern "C" fn dm_live_poll(
         Ok(g) => g,
         Err(_) => return 0,
     };
-    let total = live.nodes.len() as u64;
+    let total = live.node_count() as u64;
     if since > total {
         return 0;
     }
     let start = since as usize;
     let new_count = total - since;
     let path_start = if start < total as usize {
-        live.nodes[start].path_offset as usize
+        live.node(start).path_offset as usize
     } else {
-        live.paths.len()
+        live.path_len()
     };
     let mut dn = match h.delta_nodes.lock() {
         Ok(g) => g,
@@ -747,11 +848,11 @@ pub unsafe extern "C" fn dm_live_poll(
     };
     dn.clear();
     if new_count > 0 {
-        dn.extend_from_slice(&live.nodes[start..]);
+        live.copy_nodes_from(start, &mut dn);
     }
     dp.clear();
-    if path_start < live.paths.len() {
-        dp.extend_from_slice(&live.paths[path_start..]);
+    if path_start < live.path_len() {
+        live.copy_paths_from(path_start, &mut dp);
     }
     *out = DmDelta {
         nodes_ptr: dn.as_ptr(),

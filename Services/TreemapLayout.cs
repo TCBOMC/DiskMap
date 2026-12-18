@@ -62,21 +62,18 @@ public sealed class TreemapLayout
         var view = _view;
         var items = new List<Weighted>(32);
         double total = 0;
-        unsafe
+        var data = view.Data;
+        for (int c = data.GetNode(node).FirstChild; c >= 0; c = data.GetNode(c).NextSibling)
         {
-            DmNode* np = view.Data.NodePtr;
-            for (int c = np[node].FirstChild; c >= 0; c = np[c].NextSibling)
+            if (view.Excluded[c] != 0) continue;
+            ulong w = view.Disk[c];
+            if (w == 0)
             {
-                if (view.Excluded[c] != 0) continue;
-                ulong w = view.Disk[c];
-                if (w == 0)
-                {
-                    if (view.Size[c] == 0) continue;
-                    w = 1;
-                }
-                items.Add(new Weighted { Node = c, Weight = w });
-                total += w;
+                if (view.Size[c] == 0) continue;
+                w = 1;
             }
+            items.Add(new Weighted { Node = c, Weight = w });
+            total += w;
         }
         if (items.Count == 0 || total <= 0) return;
         items.Sort((a, b) => b.Weight.CompareTo(a.Weight));
@@ -88,8 +85,7 @@ public sealed class TreemapLayout
         if (r.W < MinDraw || r.H < MinDraw) return;
         if (Boxes.Count >= MaxBoxes) return;
         var view = _view;
-        bool isDir;
-        unsafe { isDir = view.Data.NodePtr[node].IsDir; }
+        bool isDir = view.Data.GetNode(node).IsDir;
         byte d = (byte)Math.Min(visualDepth, 255);
         if (isDir)
         {

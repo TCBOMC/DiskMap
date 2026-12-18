@@ -49,11 +49,21 @@ public sealed class ScanSession : IDisposable
         return p;
     }
 
-    public bool RefreshLive(LiveScanData live)
+    public bool RefreshLive(LiveScanData live) => RefreshLive(live, out _, out _);
+
+    public bool RefreshLive(LiveScanData live, out double nativeMs, out double appendMs)
     {
+        nativeMs = 0;
+        appendMs = 0;
         if (_handle == IntPtr.Zero || live == null) return false;
-        if (DmNative.dm_live_poll(_handle, (ulong)live.Count, out var delta) == 0) return false;
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        int ok = DmNative.dm_live_poll(_handle, (ulong)live.Count, out var delta);
+        long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
+        nativeMs = (t1 - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        if (ok == 0) return false;
         live.AppendDelta(ref delta);
+        long t2 = System.Diagnostics.Stopwatch.GetTimestamp();
+        appendMs = (t2 - t1) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
         return true;
     }
 

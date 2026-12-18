@@ -1,5 +1,4 @@
 using System;
-using System.Runtime.InteropServices;
 using System.Text;
 
 namespace DiskMap.Services;
@@ -8,45 +7,53 @@ namespace DiskMap.Services;
 /// Managed mirror of the native live tree, fed incrementally by dm_live_poll.
 /// Node indices are stable and every parent precedes its children. Child links are
 /// maintained here (newest first) so layout can walk the partially scanned tree.
+/// Storage is chunked so growth never copies or re-pins large arrays.
 /// </summary>
 public sealed unsafe class LiveScanData : IScanData, IDisposable
 {
-    private DmNode[] _nodes;
-    private byte[] _paths;
+    private ChunkedArray<DmNode> _nodes = new();
+    private ChunkedArray<byte> _paths = new();
     private int _pathsLen;
     private int _count;
-    private GCHandle _pin;
-    private DmNode* _ptr;
 
     public int Count => _count;
-    public DmNode* NodePtr => _ptr;
     public bool HasData => _count > 0;
-
-    public LiveScanData()
-    {
-        _nodes = new DmNode[1024];
-        _paths = new byte[4096];
-        _pin = GCHandle.Alloc(_nodes, GCHandleType.Pinned);
-        _ptr = (DmNode*)_pin.AddrOfPinnedObject();
-    }
 
     public void AppendDelta(ref DmDelta delta)
     {
         int add = checked((int)delta.NodeCount);
         int total = checked((int)delta.TotalNodes);
         if (total == _count) return;
-        EnsureNodeCapacity(total);
+        _nodes.EnsureCapacity(total);
         int addPaths = checked((int)delta.PathsLen);
-        EnsurePathCapacity(_pathsLen + addPaths);
-        if (addPaths > 0) Marshal.Copy(delta.PathsPtr, _paths, _pathsLen, addPaths);
-        _pathsLen += addPaths;
+        if (addPaths > 0)
+        {
+            _paths.EnsureCapacity(_pathsLen + addPaths);
+            byte* src = (byte*)delta.PathsPtr;
+            int dst = _pathsLen;
+            int remaining = addPaths;
+            while (remaining > 0)
+            {
+                int chunk = dst >> ChunkedArray<byte>.Shift;
+                int off = dst & (ChunkedArray<byte>.ChunkSize - 1);
+                int take = Math.Min(remaining, ChunkedArray<byte>.ChunkSize - off);
+                new ReadOnlySpan<byte>(src, take).CopyTo(_paths.Chunk(chunk).AsSpan(off, take));
+                src += take;
+                dst += take;
+                remaining -= take;
+            }
+            _pathsLen += addPaths;
+        }
         if (add <= 0)
         {
             _count = total;
             return;
         }
-        var incoming = new ReadOnlySpan<DmNode>((void*)delta.NodesPtr, add);
-        incoming.CopyTo(_nodes.AsSpan(_count, add));
+        DmNode* incoming = (DmNode*)delta.NodesPtr;
+        for (int k = 0; k < add; k++)
+        {
+            _nodes[_count + k] = incoming[k];
+        }
         int old = _count;
         for (int i = old; i < total; i++)
         {
@@ -67,25 +74,6 @@ public sealed unsafe class LiveScanData : IScanData, IDisposable
         _count = total;
     }
 
-    private void EnsureNodeCapacity(int need)
-    {
-        if (need <= _nodes.Length) return;
-        int cap = Math.Max(need, _nodes.Length * 2);
-        var next = new DmNode[cap];
-        Array.Copy(_nodes, next, _count);
-        _pin.Free();
-        _nodes = next;
-        _pin = GCHandle.Alloc(_nodes, GCHandleType.Pinned);
-        _ptr = (DmNode*)_pin.AddrOfPinnedObject();
-    }
-
-    private void EnsurePathCapacity(int need)
-    {
-        if (need <= _paths.Length) return;
-        int cap = Math.Max(need, _paths.Length * 2);
-        Array.Resize(ref _paths, cap);
-    }
-
     public ref readonly DmNode GetNode(int index)
     {
         if ((uint)index >= (uint)_count) throw new ArgumentOutOfRangeException(nameof(index));
@@ -95,30 +83,72 @@ public sealed unsafe class LiveScanData : IScanData, IDisposable
     public string GetPath(int index)
     {
         if ((uint)index >= (uint)_count) return string.Empty;
-        var n = _nodes[index];
+        ref readonly DmNode n = ref _nodes[index];
         if (n.PathLen <= 0) return string.Empty;
-        return Encoding.UTF8.GetString(_paths, checked((int)n.PathOffset), (int)n.PathLen);
+        int len = (int)n.PathLen;
+        int start = checked((int)n.PathOffset);
+        if (len <= 512)
+        {
+            Span<byte> buf = stackalloc byte[len];
+            CopyPath(start, len, buf);
+            return Encoding.UTF8.GetString(buf);
+        }
+        var arr = new byte[len];
+        CopyPath(start, len, arr);
+        return Encoding.UTF8.GetString(arr);
     }
 
     public string GetName(int index)
     {
         if ((uint)index >= (uint)_count) return string.Empty;
-        var n = _nodes[index];
+        ref readonly DmNode n = ref _nodes[index];
         if (n.PathLen <= 0) return string.Empty;
         int start = checked((int)n.PathOffset);
         int len = (int)n.PathLen;
-        if ((n.Flags & 2u) != 0) return Encoding.UTF8.GetString(_paths, start, len);
-        int i = start + len - 1;
-        while (i >= start && _paths[i] != (byte)'\\') i--;
+        if ((n.Flags & 2u) != 0) return Encoding.UTF8.GetString(ReadPathToArray(start, len));
+        int i = len - 1;
+        while (i >= 0 && _paths[start + i] != (byte)'\\') i--;
         int nameStart = i + 1;
-        if (nameStart >= start + len) return Encoding.UTF8.GetString(_paths, start, len);
-        return Encoding.UTF8.GetString(_paths, nameStart, start + len - nameStart);
+        if (nameStart >= len) return Encoding.UTF8.GetString(ReadPathToArray(start, len));
+        int nameLen = len - nameStart;
+        if (nameLen <= 512)
+        {
+            Span<byte> buf = stackalloc byte[nameLen];
+            CopyPath(start + nameStart, nameLen, buf);
+            return Encoding.UTF8.GetString(buf);
+        }
+        return Encoding.UTF8.GetString(ReadPathToArray(start + nameStart, nameLen));
+    }
+
+    private byte[] ReadPathToArray(int offset, int length)
+    {
+        var arr = new byte[length];
+        CopyPath(offset, length, arr);
+        return arr;
+    }
+
+    private void CopyPath(int offset, int length, Span<byte> dst)
+    {
+        int remaining = length;
+        int src = offset;
+        int di = 0;
+        while (remaining > 0)
+        {
+            int chunk = src >> ChunkedArray<byte>.Shift;
+            int off = src & (ChunkedArray<byte>.ChunkSize - 1);
+            int take = Math.Min(remaining, ChunkedArray<byte>.ChunkSize - off);
+            _paths.Chunk(chunk).AsSpan(off, take).CopyTo(dst.Slice(di, take));
+            src += take;
+            di += take;
+            remaining -= take;
+        }
     }
 
     public void Dispose()
     {
-        if (_pin.IsAllocated) _pin.Free();
-        _ptr = null;
+        _nodes = new ChunkedArray<DmNode>();
+        _paths = new ChunkedArray<byte>();
+        _pathsLen = 0;
         _count = 0;
     }
 }
