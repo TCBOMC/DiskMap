@@ -39,6 +39,9 @@ internal sealed class ScanState
     public int ViewRoot;
     public readonly List<int> NavBack = new();
     public int SelectedNode = -1;
+    // 多选：SelectedNodes 保存全部选中节点（含主选项 SelectedNode），SelectionAnchor 为 Shift 范围选择的锚点
+    public readonly HashSet<int> SelectedNodes = new();
+    public int SelectionAnchor = -1;
     public string LatestStatus = "就绪";
     public string StatusRight = "";
     public string PendingViewRootPath;
@@ -891,10 +894,7 @@ internal sealed class PaneView
             State.ViewRoot = 0;
             State.NavBack.Clear();
         }
-        if (State.SelectedNode >= 0 && (State.SelectedNode >= State.View.Count || State.View.Excluded[State.SelectedNode] != 0))
-        {
-            State.SelectedNode = -1;
-        }
+        PruneSelection();
         RebuildLayout();
         UpdateNavButtons();
         UpdateStatusAfterScan();
@@ -952,7 +952,7 @@ internal sealed class PaneView
         State.View.BeginLive(State.Live, State.Filter, 1024);
         State.ViewRoot = 0;
         State.NavBack.Clear();
-        State.SelectedNode = -1;
+        ClearSelection();
         _hoverBoxIndex = -1;
         _pointerInCanvas = false;
         HideHoverTip();
@@ -1001,7 +1001,7 @@ internal sealed class PaneView
         _layout.Boxes.Clear();
         State.ViewRoot = 0;
         State.NavBack.Clear();
-        State.SelectedNode = -1;
+        ClearSelection();
         _hoverBoxIndex = -1;
         _pointerInCanvas = false;
         State.Filter = FilterSpec.Empty;
@@ -1152,11 +1152,7 @@ internal sealed class PaneView
                             State.ViewRoot = 0;
                             State.NavBack.Clear();
                         }
-                        if (State.SelectedNode >= State.View.Count ||
-                            (State.SelectedNode >= 0 && State.View.Excluded[State.SelectedNode] != 0))
-                        {
-                            State.SelectedNode = -1;
-                        }
+                        PruneSelection();
                         RebuildLayout();
                         UpdateNavButtons();
                         UpdateStatusRightView();
@@ -1231,12 +1227,12 @@ internal sealed class PaneView
             if (mapped > 0 && mapped < State.View.Count && (State.Filter.IsEmpty || State.View.Excluded[mapped] == 0))
                 State.ViewRoot = mapped;
         }
-        State.SelectedNode = -1;
+        ClearSelection();
         if (!string.IsNullOrEmpty(keepSelPath))
         {
             int mapped = result.FindNodeByPath(keepSelPath);
             if (mapped >= 0 && mapped < State.View.Count && (State.Filter.IsEmpty || State.View.Excluded[mapped] == 0))
-                State.SelectedNode = mapped;
+                SetSingleSelection(mapped, invalidate: false);
         }
         State.NavBack.Clear();
         State.LatestStatus = ComputeStatusAfterScan();
@@ -1271,7 +1267,7 @@ internal sealed class PaneView
         State.Watch = null;
         State.ViewRoot = 0;
         State.NavBack.Clear();
-        State.SelectedNode = -1;
+        ClearSelection();
         State.Filter = FilterSpec.Empty;
         State.WallMs = 0;
         State.Scanning = false;
@@ -1426,9 +1422,7 @@ internal sealed class PaneView
         ulong cluster = data.Info.ClusterSize > 0 ? data.Info.ClusterSize : 4096;
 
         string viewRootPath = State.ViewRoot > 0 && State.ViewRoot < State.View.Count ? data.GetPath(State.ViewRoot) : null;
-        string selPath = State.SelectedNode >= 0 && State.SelectedNode < State.View.Count &&
-                         (data.GetNode(State.SelectedNode).Flags & MutableScanData.FlagDeleted) == 0
-            ? data.GetPath(State.SelectedNode) : null;
+        string[] selPaths = CaptureSelectedPaths(data);
 
         var paths = new List<string>(changedPaths);
         paths.Sort((a, b) => a.Length.CompareTo(b.Length));
@@ -1465,7 +1459,7 @@ internal sealed class PaneView
         }
 
         State.View.ApplyFilter(State.Filter);
-        RestoreViewAndSelection(data, viewRootPath, selPath);
+        RestoreViewAndSelection(data, viewRootPath, selPaths);
         State.LatestStatus = ComputeStatusAfterScan();
         RebuildLayout();
         UpdateNavButtons();
@@ -1478,19 +1472,34 @@ internal sealed class PaneView
         var data = State.Result;
         ulong cluster = data.Info.ClusterSize > 0 ? data.Info.ClusterSize : 4096;
         string viewRootPath = State.ViewRoot > 0 && State.ViewRoot < State.View.Count ? data.GetPath(State.ViewRoot) : null;
-        string selPath = State.SelectedNode >= 0 && State.SelectedNode < State.View.Count &&
-                         (data.GetNode(State.SelectedNode).Flags & MutableScanData.FlagDeleted) == 0
-            ? data.GetPath(State.SelectedNode) : null;
+        string[] selPaths = CaptureSelectedPaths(data);
         data.RescanRoot(cluster);
         State.View.ApplyFilter(State.Filter);
-        RestoreViewAndSelection(data, viewRootPath, selPath);
+        RestoreViewAndSelection(data, viewRootPath, selPaths);
         State.LatestStatus = ComputeStatusAfterScan();
         RebuildLayout();
         UpdateNavButtons();
         UpdateStatusAfterScan();
     }
 
-    private void RestoreViewAndSelection(MutableScanData data, string viewRootPath, string selPath)
+    // 按路径记录当前全部选中项（主选项排在最前），用于数据变更后恢复多选状态
+    private string[] CaptureSelectedPaths(MutableScanData data)
+    {
+        if (State.View == null) return Array.Empty<string>();
+        var list = new List<string>();
+        void AddPath(int n)
+        {
+            if (n < 0 || n >= State.View.Count) return;
+            if ((data.GetNode(n).Flags & MutableScanData.FlagDeleted) != 0) return;
+            string p = data.GetPath(n);
+            if (!list.Contains(p)) list.Add(p);
+        }
+        AddPath(State.SelectedNode);
+        foreach (int n in State.SelectedNodes) AddPath(n);
+        return list.ToArray();
+    }
+
+    private void RestoreViewAndSelection(MutableScanData data, string viewRootPath, string[] selPaths)
     {
         int newRoot = 0;
         if (!string.IsNullOrEmpty(viewRootPath))
@@ -1504,12 +1513,20 @@ internal sealed class PaneView
             State.ViewRoot = newRoot;
             State.NavBack.Clear();
         }
-        State.SelectedNode = -1;
-        if (!string.IsNullOrEmpty(selPath))
+        ClearSelection();
+        if (selPaths != null)
         {
-            int mapped = data.FindNodeByPath(selPath);
-            if (mapped >= 0 && mapped < State.View.Count && (State.Filter.IsEmpty || State.View.Excluded[mapped] == 0))
-                State.SelectedNode = mapped;
+            foreach (string p in selPaths)
+            {
+                if (string.IsNullOrEmpty(p)) continue;
+                int mapped = data.FindNodeByPath(p);
+                if (mapped >= 0 && mapped < State.View.Count && (State.Filter.IsEmpty || State.View.Excluded[mapped] == 0))
+                {
+                    State.SelectedNodes.Add(mapped);
+                    if (State.SelectedNode < 0) State.SelectedNode = mapped;
+                }
+            }
+            State.SelectionAnchor = State.SelectedNode;
         }
     }
 
@@ -1521,7 +1538,7 @@ internal sealed class PaneView
         if (node == State.ViewRoot) return;
         if (pushBack) State.NavBack.Add(State.ViewRoot);
         State.ViewRoot = node;
-        State.SelectedNode = -1;
+        ClearSelection();
         RebuildLayout();
         UpdateNavButtons();
         UpdateStatusRightView();
@@ -1535,7 +1552,7 @@ internal sealed class PaneView
         State.NavBack.RemoveAt(State.NavBack.Count - 1);
         if (prev < 0 || prev >= State.View.Count) return;
         State.ViewRoot = prev;
-        State.SelectedNode = -1;
+        ClearSelection();
         RebuildLayout();
         UpdateNavButtons();
         UpdateStatusRightView();
@@ -1689,10 +1706,20 @@ internal sealed class PaneView
         {
             DrawBox(ds, boxes[i], pal);
         }
-        if (State.SelectedNode >= 0)
+        if (State.SelectedNodes.Count > 0 || State.SelectedNode >= 0)
         {
-            int si = _layout.FindBoxForNode(State.SelectedNode);
-            if (si >= 0) DrawHighlight(ds, boxes[si], pal.SelectBorder, 2.5f, 0);
+            int primary = State.SelectedNode;
+            foreach (int n in State.SelectedNodes)
+            {
+                if (n == primary) continue;
+                int si = _layout.FindBoxForNode(n);
+                if (si >= 0) DrawHighlight(ds, boxes[si], pal.SelectBorder, 2f, 0);
+            }
+            if (primary >= 0)
+            {
+                int si = _layout.FindBoxForNode(primary);
+                if (si >= 0) DrawHighlight(ds, boxes[si], pal.SelectBorder, 2.5f, 0);
+            }
         }
         if (_hoverBoxIndex >= 0 && _hoverBoxIndex < boxes.Count)
         {
@@ -1949,7 +1976,91 @@ internal sealed class PaneView
         // 点击树图后把键盘焦点交给画布，以便接收文件操作快捷键
         Canvas.Focus(FocusState.Pointer);
         int idx = _layout.HitTest((float)cp.Position.X, (float)cp.Position.Y);
-        SelectNode(idx >= 0 ? _layout.Boxes[idx].Node : -1);
+        int node = idx >= 0 ? _layout.Boxes[idx].Node : -1;
+        bool ctrl = (e.KeyModifiers & VirtualKeyModifiers.Control) != 0;
+        bool shift = (e.KeyModifiers & VirtualKeyModifiers.Shift) != 0;
+
+        if (node < 0)
+        {
+            if (!ctrl && !shift)
+            {
+                ClearSelection();
+                Canvas.Invalidate();
+            }
+            return;
+        }
+
+        if (shift)
+        {
+            int anchor = State.SelectionAnchor >= 0 ? State.SelectionAnchor : State.SelectedNode;
+            int ai = anchor >= 0 ? _layout.FindBoxForNode(anchor) : -1;
+            if (ai < 0)
+            {
+                SetSingleSelection(node);
+                return;
+            }
+            int lo = Math.Min(ai, idx), hi = Math.Max(ai, idx);
+            var picked = new HashSet<int>();
+            if (State.SelectedNodes.Contains(anchor)) picked.Add(anchor);
+            for (int i = lo; i <= hi; i++)
+            {
+                int n = _layout.Boxes[i].Node;
+                if (n < 0 || n >= State.View.Count || State.View.Excluded[n] != 0) continue;
+                picked.Add(n);
+            }
+            // 去掉被已选中文件夹包含的子项，避免同一分支同时选中（操作时会重复处理）
+            var remove = new List<int>();
+            foreach (int n in picked)
+            {
+                for (int p = State.View.Data.GetNode(n).Parent; p >= 0; p = State.View.Data.GetNode(p).Parent)
+                {
+                    if (picked.Contains(p)) { remove.Add(n); break; }
+                }
+            }
+            foreach (int n in remove) picked.Remove(n);
+            if (picked.Count == 0)
+            {
+                SetSingleSelection(node);
+                return;
+            }
+            State.SelectedNodes.Clear();
+            foreach (int n in picked) State.SelectedNodes.Add(n);
+            State.SelectedNode = picked.Contains(node) ? node : (picked.Contains(anchor) ? anchor : FirstSelectionNode());
+            // 锚点保持不变，便于继续按住 Shift 调整范围
+            Canvas.Invalidate();
+            return;
+        }
+
+        if (ctrl)
+        {
+            if (State.SelectedNodes.Contains(node))
+            {
+                State.SelectedNodes.Remove(node);
+                if (State.SelectedNode == node) State.SelectedNode = FirstSelectionNode();
+                if (State.SelectionAnchor == node) State.SelectionAnchor = State.SelectedNode;
+            }
+            else
+            {
+                int anc = FirstSelectedAncestor(node);
+                if (anc >= 0)
+                {
+                    // 祖先文件夹已选中时不再单独加入其后代
+                    State.SelectedNode = anc;
+                    State.SelectionAnchor = anc;
+                }
+                else
+                {
+                    RemoveSelectedDescendants(node);
+                    State.SelectedNodes.Add(node);
+                    State.SelectedNode = node;
+                    State.SelectionAnchor = node;
+                }
+            }
+            Canvas.Invalidate();
+            return;
+        }
+
+        SetSingleSelection(node);
     }
 
     // 画布键盘快捷键：Ctrl+X 剪切 / Ctrl+C 复制 / Ctrl+V 粘贴 / F2 重命名 / Delete 删除（与右键菜单一致）。
@@ -1959,13 +2070,14 @@ internal sealed class PaneView
         if (_disposed || State.View == null || State.View.Count == 0) return false;
         int sel = State.SelectedNode;
         bool hasSel = sel >= 0 && sel < State.View.Count;
+        int[] opNodes = GetEffectiveSelectedNodes();
         switch (key)
         {
             case VirtualKey.X when ctrl:
-                if (hasSel) { CutNode(sel); return true; }
+                if (opNodes.Length > 0) { CutNodes(opNodes); return true; }
                 break;
             case VirtualKey.C when ctrl:
-                if (hasSel) { CopyNodeToClipboard(sel); return true; }
+                if (opNodes.Length > 0) { CopyNodesToClipboard(opNodes); return true; }
                 break;
             case VirtualKey.V when ctrl:
                 PasteIntoCurrentDirectory();
@@ -1974,7 +2086,7 @@ internal sealed class PaneView
                 if (hasSel) { RenameNode(sel); return true; }
                 break;
             case VirtualKey.Delete:
-                if (hasSel) { DeleteNode(sel); return true; }
+                if (opNodes.Length > 0) { DeleteNodes(opNodes); return true; }
                 break;
         }
         return false;
@@ -1993,7 +2105,7 @@ internal sealed class PaneView
         }
         else
         {
-            SelectNode(node);
+            SetSingleSelection(node);
             OpenSelectedInExplorer();
         }
     }
@@ -2006,7 +2118,17 @@ internal sealed class PaneView
         int idx = _layout.HitTest((float)pt.X, (float)pt.Y);
         if (idx < 0) return;
         int node = _layout.Boxes[idx].Node;
-        SelectNode(node);
+        if (State.SelectedNodes.Contains(node))
+        {
+            // 右键点在已有多选范围内：保留多选，仅把主选项切到该节点
+            State.SelectedNode = node;
+            State.SelectionAnchor = node;
+            Canvas.Invalidate();
+        }
+        else
+        {
+            SetSingleSelection(node);
+        }
         bool isDir = State.View.Data.GetNode(node).IsDir;
         string shellPath = State.View.Data.GetPath(node);
         ShellContextMenu.TryGetCursorPos(out int sx, out int sy);
@@ -2014,16 +2136,96 @@ internal sealed class PaneView
         flyout.ShowAt(Canvas, new FlyoutShowOptions { Position = pt });
     }
 
-    private void SelectNode(int node)
+    private void ClearSelection()
     {
-        if (State.View == null || node < 0 || node >= State.View.Count)
+        State.SelectedNode = -1;
+        State.SelectedNodes.Clear();
+        State.SelectionAnchor = -1;
+    }
+
+    private void SetSingleSelection(int node, bool invalidate = true)
+    {
+        State.SelectedNodes.Clear();
+        State.SelectedNode = -1;
+        State.SelectionAnchor = -1;
+        if (State.View != null && node >= 0 && node < State.View.Count && State.View.Excluded[node] == 0)
         {
-            State.SelectedNode = -1;
-            Canvas.Invalidate();
+            State.SelectedNode = node;
+            State.SelectedNodes.Add(node);
+            State.SelectionAnchor = node;
+        }
+        if (invalidate) Canvas.Invalidate();
+    }
+
+    private int FirstSelectionNode()
+    {
+        foreach (int n in State.SelectedNodes) return n;
+        return -1;
+    }
+
+    // 过滤条件变化 / 实时扫描数据增长后，剔除已隐藏或越界的选中项
+    private void PruneSelection()
+    {
+        if (State.View == null)
+        {
+            ClearSelection();
             return;
         }
-        State.SelectedNode = node;
-        Canvas.Invalidate();
+        var view = State.View;
+        State.SelectedNodes.RemoveWhere(n => n < 0 || n >= view.Count || view.Excluded[n] != 0);
+        if (State.SelectedNode < 0 || State.SelectedNode >= view.Count ||
+            view.Excluded[State.SelectedNode] != 0 || !State.SelectedNodes.Contains(State.SelectedNode))
+        {
+            State.SelectedNode = FirstSelectionNode();
+        }
+        if (State.SelectionAnchor < 0 || State.SelectionAnchor >= view.Count ||
+            view.Excluded[State.SelectionAnchor] != 0 || !State.SelectedNodes.Contains(State.SelectionAnchor))
+        {
+            State.SelectionAnchor = State.SelectedNode;
+        }
+    }
+
+    private int FirstSelectedAncestor(int node)
+    {
+        if (State.View == null) return -1;
+        var data = State.View.Data;
+        for (int p = data.GetNode(node).Parent; p >= 0; p = data.GetNode(p).Parent)
+            if (State.SelectedNodes.Contains(p)) return p;
+        return -1;
+    }
+
+    private void RemoveSelectedDescendants(int node)
+    {
+        if (State.View == null) return;
+        var data = State.View.Data;
+        var stack = new Stack<int>();
+        for (int c = data.GetNode(node).FirstChild; c >= 0; c = data.GetNode(c).NextSibling) stack.Push(c);
+        while (stack.Count > 0)
+        {
+            int n = stack.Pop();
+            State.SelectedNodes.Remove(n);
+            for (int c = data.GetNode(n).FirstChild; c >= 0; c = data.GetNode(c).NextSibling) stack.Push(c);
+        }
+    }
+
+    // 实际执行文件操作的节点集合：去掉被已选中文件夹包含的后代，避免重复处理同一分支
+    private int[] GetEffectiveSelectedNodes()
+    {
+        if (State.View == null) return Array.Empty<int>();
+        var list = new List<int>();
+        foreach (int n in State.SelectedNodes)
+        {
+            if (n < 0 || n >= State.View.Count) continue;
+            bool covered = false;
+            for (int p = State.View.Data.GetNode(n).Parent; p >= 0; p = State.View.Data.GetNode(p).Parent)
+            {
+                if (State.SelectedNodes.Contains(p)) { covered = true; break; }
+            }
+            if (!covered) list.Add(n);
+        }
+        if (list.Count == 0 && State.SelectedNode >= 0 && State.SelectedNode < State.View.Count)
+            list.Add(State.SelectedNode);
+        return list.ToArray();
     }
 
     // ==================== 右键菜单 / 文件操作 ====================
@@ -2066,12 +2268,15 @@ internal sealed class PaneView
             btn.Click += (_, _) => { flyout.Hide(); action(); };
             topRow.Children.Add(btn);
         }
-        AddQuick("\uE8C6", "剪切", "剪切", () => CutNode(node));
-        AddQuick("\uE8C8", "复制", "复制", () => CopyNodeToClipboard(node));
+        int[] opNodes = GetEffectiveSelectedNodes();
+        if (opNodes.Length == 0) opNodes = new[] { node };
+        bool single = opNodes.Length == 1;
+        AddQuick("\uE8C6", "剪切", single ? "剪切" : $"剪切选中的 {opNodes.Length} 项", () => CutNodes(opNodes));
+        AddQuick("\uE8C8", "复制", single ? "复制" : $"复制选中的 {opNodes.Length} 项", () => CopyNodesToClipboard(opNodes));
         if (isDir && FileClipboard.HasFiles())
             AddQuick("\uE77F", "粘贴", "粘贴到此文件夹", () => PasteIntoNode(node));
-        AddQuick("\uE8AC", "重命名", "重命名", () => RenameNode(node));
-        AddQuick("\uE74D", "删除", "删除到回收站", () => DeleteNode(node));
+        if (single) AddQuick("\uE8AC", "重命名", "重命名", () => RenameNode(node));
+        AddQuick("\uE74D", "删除", single ? "删除到回收站" : $"删除选中的 {opNodes.Length} 项到回收站", () => DeleteNodes(opNodes));
         panel.Children.Add(topRow);
         panel.Children.Add(new Border { Style = dividerStyle });
 
@@ -2104,7 +2309,7 @@ internal sealed class PaneView
         }
         if (isDir) AddRow("\uE8A3", "放大查看", () => NavigateTo(node, true));
         AddRow("\uE838", isDir ? "在资源管理器中打开" : "在资源管理器中显示", () => OpenSelectedInExplorer());
-        AddRow("\uE8C8", "复制路径", () => CopyNodePath(node));
+        AddRow("\uE8C8", "复制路径", () => CopyNodePaths(opNodes));
         panel.Children.Add(new Border { Style = dividerStyle });
         AddRow("\uE712", "显示更多选项", () => ShowShellContextMenu(shellPath, screenX, screenY));
 
@@ -2148,15 +2353,22 @@ internal sealed class PaneView
         }
     }
 
-    private void CopyNodePath(int node)
+    private void CopyNodePaths(int[] nodes)
     {
-        if (State.View == null || node < 0 || node >= State.View.Count) return;
+        if (State.View == null || nodes == null || nodes.Length == 0) return;
+        var paths = new List<string>();
+        foreach (int n in nodes)
+        {
+            if (n < 0 || n >= State.View.Count) continue;
+            paths.Add(State.View.Data.GetPath(n));
+        }
+        if (paths.Count == 0) return;
         try
         {
             var dp = new DataPackage();
-            dp.SetText(State.View.Data.GetPath(node));
+            dp.SetText(string.Join("\r\n", paths));
             Clipboard.SetContent(dp);
-            State.StatusRight = "已复制路径";
+            State.StatusRight = paths.Count == 1 ? "已复制路径" : $"已复制 {paths.Count} 个路径";
             _host.NotifyPaneStatus(this);
         }
         catch
@@ -2165,15 +2377,22 @@ internal sealed class PaneView
         }
     }
 
-    private void CutNode(int node)
+    private void CutNodes(int[] nodes)
     {
-        if (State.View == null || node < 0 || node >= State.View.Count) return;
-        string path = State.View.Data.GetPath(node);
-        string name = State.View.Data.GetName(node);
+        if (State.View == null || nodes == null || nodes.Length == 0) return;
+        var paths = new List<string>();
+        string firstName = null;
+        foreach (int n in nodes)
+        {
+            if (n < 0 || n >= State.View.Count) continue;
+            paths.Add(State.View.Data.GetPath(n));
+            if (firstName == null) firstName = State.View.Data.GetName(n);
+        }
+        if (paths.Count == 0) return;
         try
         {
-            FileClipboard.SetFiles(new[] { path }, move: true);
-            State.StatusRight = $"已剪切：{name}";
+            FileClipboard.SetFiles(paths.ToArray(), move: true);
+            State.StatusRight = paths.Count == 1 ? $"已剪切：{firstName}" : $"已剪切 {paths.Count} 个项目";
             _host.NotifyPaneStatus(this);
         }
         catch (Exception ex)
@@ -2182,15 +2401,22 @@ internal sealed class PaneView
         }
     }
 
-    private void CopyNodeToClipboard(int node)
+    private void CopyNodesToClipboard(int[] nodes)
     {
-        if (State.View == null || node < 0 || node >= State.View.Count) return;
-        string path = State.View.Data.GetPath(node);
-        string name = State.View.Data.GetName(node);
+        if (State.View == null || nodes == null || nodes.Length == 0) return;
+        var paths = new List<string>();
+        string firstName = null;
+        foreach (int n in nodes)
+        {
+            if (n < 0 || n >= State.View.Count) continue;
+            paths.Add(State.View.Data.GetPath(n));
+            if (firstName == null) firstName = State.View.Data.GetName(n);
+        }
+        if (paths.Count == 0) return;
         try
         {
-            FileClipboard.SetFiles(new[] { path }, move: false);
-            State.StatusRight = $"已复制：{name}";
+            FileClipboard.SetFiles(paths.ToArray(), move: false);
+            State.StatusRight = paths.Count == 1 ? $"已复制：{firstName}" : $"已复制 {paths.Count} 个项目";
             _host.NotifyPaneStatus(this);
         }
         catch (Exception ex)
@@ -2199,15 +2425,19 @@ internal sealed class PaneView
         }
     }
 
-    // 快捷键粘贴：选中文件夹则粘贴进该文件夹，否则粘贴到当前视图所在目录
+    // 快捷键粘贴：仅选中单个文件夹时粘贴进该文件夹，否则粘贴到当前视图所在目录
     private void PasteIntoCurrentDirectory()
     {
         if (State.View == null || State.View.Count == 0) return;
-        int sel = State.SelectedNode;
-        if (sel >= 0 && sel < State.View.Count && State.View.Data.GetNode(sel).IsDir)
+        int[] eff = GetEffectiveSelectedNodes();
+        if (eff.Length == 1)
         {
-            PasteIntoNode(sel);
-            return;
+            int sel = eff[0];
+            if (sel >= 0 && sel < State.View.Count && State.View.Data.GetNode(sel).IsDir)
+            {
+                PasteIntoNode(sel);
+                return;
+            }
         }
         int root = State.ViewRoot;
         if (root < 0 || root >= State.View.Count) return;
@@ -2337,16 +2567,34 @@ internal sealed class PaneView
         }
     }
 
-    private async void DeleteNode(int node)
+    private async void DeleteNodes(int[] nodes)
     {
-        if (State.View == null || node < 0 || node >= State.View.Count) return;
-        string path = State.View.Data.GetPath(node);
-        string name = State.View.Data.GetName(node);
+        if (State.View == null || nodes == null || nodes.Length == 0) return;
+        var targets = new List<(string Path, string Name)>();
+        foreach (int n in nodes)
+        {
+            if (n < 0 || n >= State.View.Count) continue;
+            targets.Add((State.View.Data.GetPath(n), State.View.Data.GetName(n)));
+        }
+        if (targets.Count == 0) return;
+        string content;
+        if (targets.Count == 1)
+        {
+            content = $"确定要将“{targets[0].Name}”移到回收站吗？";
+        }
+        else
+        {
+            var lines = new List<string> { $"确定要将选中的 {targets.Count} 个项目移到回收站吗？" };
+            int shown = Math.Min(targets.Count, 5);
+            for (int i = 0; i < shown; i++) lines.Add("• " + targets[i].Name);
+            if (targets.Count > shown) lines.Add($"… 等共 {targets.Count} 项");
+            content = string.Join("\n", lines);
+        }
         var dialog = new ContentDialog
         {
             XamlRoot = _host.HostRoot.XamlRoot,
             Title = "删除",
-            Content = $"确定要将“{name}”移到回收站吗？",
+            Content = content,
             PrimaryButtonText = "删除",
             CloseButtonText = "取消",
             DefaultButton = ContentDialogButton.Close,
@@ -2356,9 +2604,37 @@ internal sealed class PaneView
         if (result != ContentDialogResult.Primary) return;
         try
         {
-            await Task.Run(() => FileOperations.DeleteToRecycleBin(path));
+            int done = 0;
+            var errors = new List<string>();
+            var changed = new List<string>();
+            await Task.Run(() =>
+            {
+                foreach (var t in targets)
+                {
+                    try
+                    {
+                        FileOperations.DeleteToRecycleBin(t.Path);
+                        done++;
+                        changed.Add(t.Path);
+                    }
+                    catch (Exception ex)
+                    {
+                        errors.Add($"{t.Name}: {ex.Message}");
+                    }
+                }
+            });
             if (_disposed) return;
-            RefreshAfterFileOperation("已删除", $"已将“{name}”移到回收站", new[] { path });
+            if (done == 0)
+            {
+                _host.ShowMessage("删除失败", errors.Count > 0 ? errors[0] : "未能删除任何项目", InfoBarSeverity.Error);
+                return;
+            }
+            string msg = targets.Count == 1
+                ? $"已将“{targets[0].Name}”移到回收站"
+                : $"已将 {done} 个项目移到回收站";
+            if (errors.Count > 0) msg += $"；{errors.Count} 个失败：{errors[0]}";
+            RefreshAfterFileOperation("已删除", msg, changed.ToArray(),
+                errors.Count > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
         }
         catch (Exception ex)
         {
