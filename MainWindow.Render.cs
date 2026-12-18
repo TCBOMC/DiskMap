@@ -17,9 +17,44 @@ public sealed partial class MainWindow
     private TreemapPalette _palette;
     private int _hoverBoxIndex = -1;
     private Point _hoverPos;
+    // Tooltip height is measured by real layout once per hovered node and cached: calling
+    // HoverTip.Measure(..., infinity) on every pointer move made DesiredSize.Height alternate
+    // between two cached values (264 <-> 394), which made the clamped y jump every frame.
+    private int _hoverTipNode = -1;
+    private double _hoverTipHeight;
     private CanvasTextFormat _fmtFolderHeader;
     private CanvasTextFormat _fmtFileLabel;
     private CanvasTextFormat _fmtCenter;
+
+    // ---- temporary hover diagnostics (log only, no behavior change) ----
+    private static readonly object HoverLogLock = new();
+    private static System.IO.StreamWriter _hoverLog;
+    private static bool _hoverLogInit;
+
+    internal static void HoverLog(string msg)
+    {
+        try
+        {
+            lock (HoverLogLock)
+            {
+                if (!_hoverLogInit)
+                {
+                    _hoverLogInit = true;
+                    string dir = System.IO.Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DiskMap");
+                    System.IO.Directory.CreateDirectory(dir);
+                    string path = System.IO.Path.Combine(dir, "hover.log");
+                    var fs = new System.IO.FileStream(path, System.IO.FileMode.Create, System.IO.FileAccess.Write, System.IO.FileShare.ReadWrite);
+                    _hoverLog = new System.IO.StreamWriter(fs, new System.Text.UTF8Encoding(false)) { AutoFlush = true };
+                }
+                _hoverLog?.WriteLine($"{DateTime.Now:HH:mm:ss.fff} {msg}");
+            }
+        }
+        catch
+        {
+            // ignore diagnostics failures
+        }
+    }
 
     private void EnsureFormats()
     {
@@ -177,40 +212,80 @@ public sealed partial class MainWindow
         TipShareBar.Value = viewTotal > 0 ? Math.Min(100.0, _view.Disk[node] * 100.0 / viewTotal) : 0;
     }
 
-    private void PlaceHoverTip()
+    private void PlaceHoverTip(string source = "move")
     {
         if (HoverTip.Visibility != Visibility.Visible) return;
         const double gap = 16;
+        const double edge = 6;
         double cw = TreemapCanvas.ActualWidth;
         double ch = TreemapCanvas.ActualHeight;
         double tw = double.IsNaN(HoverTip.Width) ? 372 : HoverTip.Width;
-        HoverTip.Measure(new Size(tw, double.PositiveInfinity));
-        double th = HoverTip.DesiredSize.Height;
-        double x = _hoverPos.X + gap;
-        double y = _hoverPos.Y + gap + 4;
-        if (x + tw > cw - 6) x = _hoverPos.X - tw - gap + 2;
-        if (y + th > ch - 6) y = _hoverPos.Y - th - gap - 4;
-        x = Math.Max(6, Math.Min(x, Math.Max(6, cw - tw - 6)));
-        y = Math.Max(6, Math.Min(y, Math.Max(6, ch - th - 6)));
+        double th = _hoverTipHeight > 0 ? _hoverTipHeight : HoverTip.ActualHeight;
+        // Always keep the tip at the pointer's lower-right; when an axis runs out of space,
+        // stick to that canvas edge (clamp) instead of flipping to the opposite side.
+        double rawX = _hoverPos.X + gap;
+        double rawY = _hoverPos.Y + gap;
+        double maxX = cw - tw - edge;
+        double maxY = ch - th - edge;
+        bool clampR = rawX > maxX;
+        bool clampB = rawY > maxY;
+        double x = Math.Min(rawX, maxX);
+        double y = Math.Min(rawY, maxY);
+        x = Math.Max(edge, x);
+        y = Math.Max(edge, y);
         HoverTip.Margin = new Thickness(x, y, 0, 0);
+        HoverLog(
+            $"place[{source}] ptr=({_hoverPos.X:0.0},{_hoverPos.Y:0.0}) canvas=({cw:0.0}x{ch:0.0}) " +
+            $"tip=(w{tw:0.0},h{th:0.0},actualH{HoverTip.ActualHeight:0.0}) want=({rawX:0.0},{rawY:0.0}) " +
+            $"pos=({x:0.0},{y:0.0}) clampR={clampR} clampB={clampB} " +
+            $"maxPos=({maxX:0.0},{maxY:0.0}) spaceR={cw - rawX:0.0} spaceB={ch - rawY:0.0} idx={_hoverBoxIndex}");
+    }
+
+    private void HideHoverTip()
+    {
+        if (HoverTip.Visibility == Visibility.Visible)
+        {
+            HoverLog($"hide ptr=({_hoverPos.X:0.0},{_hoverPos.Y:0.0}) idx={_hoverBoxIndex} margin=({HoverTip.Margin.Left:0.0},{HoverTip.Margin.Top:0.0})");
+        }
+        HoverTip.Visibility = Visibility.Collapsed;
+        _hoverTipNode = -1;
+        _hoverTipHeight = 0;
     }
 
     private void UpdateHoverTip()
     {
         if (_hoverBoxIndex < 0 || _hoverBoxIndex >= _layout.Boxes.Count || _view == null)
         {
-            HoverTip.Visibility = Visibility.Collapsed;
+            HideHoverTip();
             return;
         }
         int node = _layout.Boxes[_hoverBoxIndex].Node;
         if (node < 0 || node >= _view.Count)
         {
-            HoverTip.Visibility = Visibility.Collapsed;
+            HideHoverTip();
             return;
         }
+        string nodeName = _view.Data.GetName(node);
+        HoverLog($"show idx={_hoverBoxIndex} node={node} name=\"{nodeName}\" ptr=({_hoverPos.X:0.0},{_hoverPos.Y:0.0})");
         FillHoverTip(node);
         HoverTip.Visibility = Visibility.Visible;
-        PlaceHoverTip();
+        if (_hoverTipNode != node || _hoverTipHeight <= 0)
+        {
+            _hoverTipNode = node;
+            HoverTip.UpdateLayout();
+            double th = HoverTip.ActualHeight;
+            if (th <= 0) th = HoverTip.DesiredSize.Height;
+            if (th > 0) _hoverTipHeight = th;
+            HoverLog($"measure node={node} actual={HoverTip.ActualHeight:0.0} desired=({HoverTip.DesiredSize.Width:0.0},{HoverTip.DesiredSize.Height:0.0}) cached={_hoverTipHeight:0.0}");
+        }
+        else if (HoverTip.ActualHeight > 0 && Math.Abs(HoverTip.ActualHeight - _hoverTipHeight) > 0.5)
+        {
+            // Live scan updates values; text wrapping may add/remove a line. ActualHeight comes
+            // from real layout so it is stable (unlike Measure inside a pointer move).
+            _hoverTipHeight = HoverTip.ActualHeight;
+            HoverLog($"sync-height node={node} actual={HoverTip.ActualHeight:0.0} cached={_hoverTipHeight:0.0}");
+        }
+        PlaceHoverTip("node");
     }
 
     private void TreemapCanvas_PointerMoved(object sender, PointerRoutedEventArgs e)
@@ -218,7 +293,11 @@ public sealed partial class MainWindow
         var pt = e.GetCurrentPoint(TreemapCanvas).Position;
         _hoverPos = pt;
         _pointerInCanvas = true;
-        if (_view == null || _view.Count == 0) return;
+        if (_view == null || _view.Count == 0)
+        {
+            HoverLog($"move ptr=({pt.X:0.0},{pt.Y:0.0}) no-view");
+            return;
+        }
         int idx = _layout.HitTest((float)pt.X, (float)pt.Y);
         if (idx != _hoverBoxIndex)
         {
@@ -226,20 +305,24 @@ public sealed partial class MainWindow
             UpdateHoverTip();
             TreemapCanvas.Invalidate();
         }
-        else if (idx >= 0)
+        else if (idx >= 0 && HoverTip.Visibility == Visibility.Visible)
         {
-            PlaceHoverTip();
-            TreemapCanvas.Invalidate();
+            PlaceHoverTip("move");
+        }
+        else
+        {
+            HoverLog($"move ptr=({pt.X:0.0},{pt.Y:0.0}) idx={idx} tipHidden");
         }
     }
 
     private void TreemapCanvas_PointerExited(object sender, PointerRoutedEventArgs e)
     {
+        HoverLog($"exit ptr=({_hoverPos.X:0.0},{_hoverPos.Y:0.0}) idx={_hoverBoxIndex}");
         _pointerInCanvas = false;
         if (_hoverBoxIndex != -1)
         {
             _hoverBoxIndex = -1;
-            HoverTip.Visibility = Visibility.Collapsed;
+            HideHoverTip();
             TreemapCanvas.Invalidate();
         }
     }

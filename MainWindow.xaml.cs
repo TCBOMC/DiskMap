@@ -48,6 +48,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        HoverLog("=== session start ===");
         _settings = AppSettings.Load();
         RootGrid.RequestedTheme = _settings.Theme == 1 ? ElementTheme.Light
             : _settings.Theme == 2 ? ElementTheme.Dark : ElementTheme.Default;
@@ -460,7 +461,7 @@ public sealed partial class MainWindow : Window
         _hoverBoxIndex = -1;
         _pointerInCanvas = false;
         PathBar.ItemsSource = null;
-        HoverTip.Visibility = Visibility.Collapsed;
+        HideHoverTip();
         SetScanningUi(true, root);
         _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1000.0 / _refreshFps) };
         _pollTimer.Tick += PollTimer_Tick;
@@ -489,7 +490,7 @@ public sealed partial class MainWindow : Window
         _pointerInCanvas = false;
         _filter = FilterSpec.Empty;
         PathBar.ItemsSource = null;
-        HoverTip.Visibility = Visibility.Collapsed;
+        HideHoverTip();
     }
 
     private void AbortScanState(string status)
@@ -514,7 +515,7 @@ public sealed partial class MainWindow : Window
         _hoverBoxIndex = -1;
         _pointerInCanvas = false;
         PathBar.ItemsSource = null;
-        HoverTip.Visibility = Visibility.Collapsed;
+        HideHoverTip();
         _scanning = false;
         SetScanningUi(false, null);
         EmptyState.Visibility = Visibility.Visible;
@@ -672,7 +673,7 @@ public sealed partial class MainWindow : Window
         if (_view == null)
         {
             _hoverBoxIndex = -1;
-            HoverTip.Visibility = Visibility.Collapsed;
+            HideHoverTip();
             TreemapCanvas.Invalidate();
             return;
         }
@@ -684,16 +685,17 @@ public sealed partial class MainWindow : Window
             h = 560f;
         }
         _layout.Build(_view, _viewRoot, w, h);
+        HoverLog($"rebuild ptrIn={_pointerInCanvas} view={_view.Count} boxes={_layout.Boxes.Count} canvas=({w:0.0}x{h:0.0}) ptr=({_hoverPos.X:0.0},{_hoverPos.Y:0.0})");
         if (_pointerInCanvas && _view.Count > 0)
         {
             _hoverBoxIndex = _layout.HitTest((float)_hoverPos.X, (float)_hoverPos.Y);
             if (_hoverBoxIndex >= 0) UpdateHoverTip();
-            else HoverTip.Visibility = Visibility.Collapsed;
+            else HideHoverTip();
         }
         else
         {
             _hoverBoxIndex = -1;
-            HoverTip.Visibility = Visibility.Collapsed;
+            HideHoverTip();
         }
         TreemapCanvas.Invalidate();
     }
