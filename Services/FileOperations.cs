@@ -9,6 +9,7 @@ internal sealed class PasteResult
 {
     public int Done;
     public readonly List<string> Errors = new();
+    public readonly List<string> Destinations = new();
 }
 
 /// <summary>右键菜单的实际文件操作：粘贴（复制/移动）、重命名、删除到回收站。</summary>
@@ -203,6 +204,7 @@ internal static class FileOperations
                 if (move) MovePath(src, dest, isDir);
                 else CopyPath(src, dest, isDir);
                 result.Done++;
+                result.Destinations.Add(dest);
             }
             catch (Exception ex)
             {

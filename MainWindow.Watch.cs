@@ -128,8 +128,7 @@ public sealed partial class MainWindow
                 }
                 if (ReferenceEquals(tab, _active))
                 {
-                    string root = tab.RootPath;
-                    if (!string.IsNullOrEmpty(root) && Directory.Exists(root)) StartScan(root);
+                    FullRescanInPlace(tab);
                 }
                 else
                 {
@@ -165,8 +164,17 @@ public sealed partial class MainWindow
             if (ev.Kind == 1 && Directory.Exists(p)) continue;
             affected.Add(p);
         }
-        if (affected.Count == 0 || tab.Result == null || tab.View == null) return;
+        if (affected.Count == 0) return;
+        ApplyIncrementalChanges(tab, affected, active);
+    }
 
+    /// <summary>
+    /// 按当前磁盘最终状态增量处理一批变化路径：目录 -> 只重扫该目录子树；
+    /// 文件 -> 只更新该文件节点；已不存在 -> 删除对应节点。全程保留当前缩放视图与选中项。
+    /// </summary>
+    private void ApplyIncrementalChanges(ScanTab tab, IEnumerable<string> changedPaths, bool active)
+    {
+        if (tab == null || changedPaths == null || tab.Result == null || tab.View == null) return;
         var data = tab.Result;
         ulong cluster = data.Info.ClusterSize > 0 ? data.Info.ClusterSize : 4096;
 
@@ -175,7 +183,7 @@ public sealed partial class MainWindow
                          (data.GetNode(tab.SelectedNode).Flags & MutableScanData.FlagDeleted) == 0
             ? data.GetPath(tab.SelectedNode) : null;
 
-        var paths = new List<string>(affected);
+        var paths = new List<string>(changedPaths);
         paths.Sort((a, b) => a.Length.CompareTo(b.Length));
         var rescannedDirs = new List<string>();
         foreach (string path in paths)
@@ -210,7 +218,46 @@ public sealed partial class MainWindow
         }
 
         tab.View.ApplyFilter(tab.Filter);
+        RestoreViewAndSelection(tab, data, viewRootPath, selPath);
+        tab.LatestStatus = ComputeStatusAfterScan(tab);
+        if (active)
+        {
+            RebuildLayout();
+            UpdateBreadcrumb();
+            UpdateNavButtons();
+            UpdateStatusAfterScan();
+        }
+    }
 
+    /// <summary>
+    /// 监听缓冲溢出后：在当前数据源上重新枚举整棵树（不触发整体重扫、不切换视图），
+    /// 并保持当前缩放视图与选中项。
+    /// </summary>
+    private void FullRescanInPlace(ScanTab tab)
+    {
+        if (tab == null || tab.Result == null || tab.View == null) return;
+        var data = tab.Result;
+        ulong cluster = data.Info.ClusterSize > 0 ? data.Info.ClusterSize : 4096;
+        string viewRootPath = tab.ViewRoot > 0 && tab.ViewRoot < tab.View.Count ? data.GetPath(tab.ViewRoot) : null;
+        string selPath = tab.SelectedNode >= 0 && tab.SelectedNode < tab.View.Count &&
+                         (data.GetNode(tab.SelectedNode).Flags & MutableScanData.FlagDeleted) == 0
+            ? data.GetPath(tab.SelectedNode) : null;
+        data.RescanRoot(cluster);
+        tab.View.ApplyFilter(tab.Filter);
+        RestoreViewAndSelection(tab, data, viewRootPath, selPath);
+        tab.LatestStatus = ComputeStatusAfterScan(tab);
+        if (ReferenceEquals(tab, _active))
+        {
+            RebuildLayout();
+            UpdateBreadcrumb();
+            UpdateNavButtons();
+            UpdateStatusAfterScan();
+        }
+    }
+
+    /// <summary>按路径重新映射缩放视图根与选中项；路径已不存在时回到根视图。</summary>
+    private static void RestoreViewAndSelection(ScanTab tab, MutableScanData data, string viewRootPath, string selPath)
+    {
         int newRoot = 0;
         if (!string.IsNullOrEmpty(viewRootPath))
         {
@@ -229,15 +276,6 @@ public sealed partial class MainWindow
             int mapped = data.FindNodeByPath(selPath);
             if (mapped >= 0 && mapped < tab.View.Count && (tab.Filter.IsEmpty || tab.View.Excluded[mapped] == 0))
                 tab.SelectedNode = mapped;
-        }
-
-        tab.LatestStatus = ComputeStatusAfterScan(tab);
-        if (active)
-        {
-            RebuildLayout();
-            UpdateBreadcrumb();
-            UpdateNavButtons();
-            UpdateStatusAfterScan();
         }
     }
 }

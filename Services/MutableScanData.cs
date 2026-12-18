@@ -340,6 +340,13 @@ public sealed unsafe class MutableScanData : IScanData, IDisposable
         ScanChildren(0, RootPath, cluster);
     }
 
+    /// <summary>重新枚举整棵根目录树（就地更新现有数据源，用于监听缓冲溢出后的全量校准）。</summary>
+    public void RescanRoot(ulong cluster)
+    {
+        if (_count == 0) return;
+        RescanRootChildren(cluster);
+    }
+
     private void RescanNearestAncestor(string path, ulong cluster)
     {
         string cur = path;

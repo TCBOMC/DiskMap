@@ -232,10 +232,10 @@ public sealed partial class MainWindow
         if (tab.PendingFullRescan && tab.Result != null && !tab.Scanning)
         {
             tab.PendingFullRescan = false;
-            string root = tab.RootPath;
             DispatcherQueue.TryEnqueue(() =>
             {
-                if (ReferenceEquals(_active, tab) && !_scanning) StartScan(root);
+                if (ReferenceEquals(_active, tab) && !_scanning && tab.Result != null && tab.View != null)
+                    FullRescanInPlace(tab);
             });
         }
     }

@@ -26,6 +26,7 @@ public sealed partial class MainWindow : Window
     private DispatcherTimer _pollTimer;
     private readonly DispatcherTimer _filterTimer;
     private readonly DispatcherTimer _resizeTimer;
+    private readonly DispatcherTimer _messageTimer;
     private readonly TreemapLayout _layout = new();
     private readonly List<int> _crumbNodes = new();
     private bool _pointerInCanvas;
@@ -75,6 +76,8 @@ public sealed partial class MainWindow : Window
         _filterTimer.Tick += FilterTimer_Tick;
         _resizeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(70) };
         _resizeTimer.Tick += ResizeTimer_Tick;
+        _messageTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        _messageTimer.Tick += (_, _) => HideMessage();
 
         string initialPath = string.IsNullOrWhiteSpace(_settings.LastPath) ? DefaultPath() : _settings.LastPath;
         _switchingTab = true;
@@ -259,6 +262,7 @@ public sealed partial class MainWindow : Window
     {
         _palette = TreemapPalette.Create(IsDarkTheme());
         ApplyHoverTipPalette();
+        ApplyToastAppearance();
         UpdateLegend();
         TreemapCanvas.Invalidate();
     }
@@ -340,21 +344,6 @@ public sealed partial class MainWindow : Window
         {
             PathBox.Text = _drives[idx].Name;
         }
-    }
-
-    private void ShowMessage(string title, string message, InfoBarSeverity severity)
-    {
-        MessageBar.Title = title;
-        MessageBar.Message = message;
-        MessageBar.Severity = severity;
-        MessageBar.IsOpen = true;
-        MessageBar.Visibility = Visibility.Visible;
-    }
-
-    private void HideMessage()
-    {
-        MessageBar.IsOpen = false;
-        MessageBar.Visibility = Visibility.Collapsed;
     }
 
     private void PathBox_KeyDown(object sender, KeyRoutedEventArgs e)
@@ -840,7 +829,9 @@ public sealed partial class MainWindow : Window
             string summary = $"{(move ? "移动" : "复制")}了 {res.Done} 个项目到 {destDir}";
             if (res.Errors.Count > 0)
                 summary += $"；{res.Errors.Count} 个失败：{res.Errors[0]}";
-            RefreshAfterFileOperation("粘贴完成", summary,
+            var changed = new List<string>(res.Destinations);
+            if (move) changed.AddRange(sources);
+            RefreshAfterFileOperation("粘贴完成", summary, changed.ToArray(),
                 res.Errors.Count > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
         }
         catch (Exception ex)
@@ -919,7 +910,8 @@ public sealed partial class MainWindow : Window
         {
             string finalName = newName;
             await Task.Run(() => FileOperations.Rename(path, finalName));
-            RefreshAfterFileOperation("重命名完成", $"已将“{oldName}”重命名为“{newName}”");
+            RefreshAfterFileOperation("重命名完成", $"已将“{oldName}”重命名为“{newName}”",
+                new[] { path, Path.Combine(parent, finalName) });
         }
         catch (Exception ex)
         {
@@ -946,7 +938,7 @@ public sealed partial class MainWindow : Window
         try
         {
             await Task.Run(() => FileOperations.DeleteToRecycleBin(path));
-            RefreshAfterFileOperation("已删除", $"已将“{name}”移到回收站");
+            RefreshAfterFileOperation("已删除", $"已将“{name}”移到回收站", new[] { path });
         }
         catch (Exception ex)
         {
@@ -954,9 +946,21 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>文件操作完成后重新扫描当前根目录，并尽量恢复缩放视图与选中项。</summary>
-    private void RefreshAfterFileOperation(string title, string message, InfoBarSeverity severity = InfoBarSeverity.Success)
+    /// <summary>
+    /// 文件操作完成后刷新当前标签页：正常情况下只按变化路径做增量更新，
+    /// 保留当前缩放视图与选中项（不整盘重扫，也不会闪回根视图）；
+    /// 仅当增量监听不可用时才退化为重新扫描，并在扫描结束后恢复视图。
+    /// </summary>
+    private void RefreshAfterFileOperation(string title, string message, string[] changedPaths = null,
+        InfoBarSeverity severity = InfoBarSeverity.Success)
     {
+        if (T.Result != null && T.View != null && T.Watcher != null && !T.Scanning &&
+            changedPaths != null && changedPaths.Length > 0)
+        {
+            ApplyIncrementalChanges(T, changedPaths, true);
+            ShowMessage(title, message, severity);
+            return;
+        }
         string root = T.RootPath;
         if (_view != null && _view.Count > 0)
         {
