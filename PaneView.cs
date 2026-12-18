@@ -1,0 +1,2101 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Threading.Tasks;
+using DiskMap.Models;
+using DiskMap.Services;
+using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Text;
+using Microsoft.Graphics.Canvas.UI.Xaml;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Foundation;
+using Windows.System;
+using Windows.UI;
+using Windows.UI.Text;
+
+namespace DiskMap;
+
+/// <summary>单个面板的扫描与视图状态（每个分屏面板独立持有）。</summary>
+internal sealed class ScanState
+{
+    public string PathInput = "";
+    public string RootPath = "";
+    public string FilterText = "";
+    public ScanSession Session;
+    public MutableScanData Result;
+    public LiveScanData Live;
+    public ScanView View;
+    public FilterSpec Filter = FilterSpec.Empty;
+    public Stopwatch Watch;
+    public double WallMs;
+    public bool Scanning;
+    public int ViewRoot;
+    public readonly List<int> NavBack = new();
+    public int SelectedNode = -1;
+    public string LatestStatus = "就绪";
+    public string StatusRight = "";
+    public string PendingViewRootPath;
+    public string PendingSelectPath;
+    public FileSystemWatcher Watcher;
+    public readonly ConcurrentQueue<WatchEvent> WatchQueue = new();
+    public volatile bool WatchOverflow;
+    public bool PendingFullRescan;
+}
+
+internal readonly struct WatchEvent
+{
+    public readonly byte Kind;
+    public readonly string Path;
+
+    public WatchEvent(byte kind, string path)
+    {
+        Kind = kind;
+        Path = path;
+    }
+}
+
+/// <summary>
+/// 一个完整的扫描面板：顶部工具栏 + 矩形树图画布（含悬停详情、空状态页）。
+/// 每个分屏容器都持有一份独立的面板实例。
+/// </summary>
+internal sealed class PaneView
+{
+    private readonly MainWindow _host;
+    private bool _disposed;
+    private bool _switchingText;
+    private bool _pathSuggestSuppress;
+
+    public ScanState State { get; } = new();
+    public Grid Root { get; }
+    public Border ContentCard { get; }
+    public CanvasControl Canvas { get; }
+    public Border HoverTip { get; }
+
+    // 工具栏控件
+    public Button BackButton { get; }
+    public Button UpButton { get; }
+    public Button HomeButton { get; }
+    public AutoSuggestBox PathBox { get; }
+    public Button BrowseButton { get; }
+    public TextBox FilterBox { get; }
+    public Button ScanButton { get; }
+    public Button CancelButton { get; }
+    public Button SettingsButton { get; }
+
+    // 内容区
+    private readonly Grid _contentGrid;
+    private readonly StackPanel _emptyState;
+    private readonly StackPanel _driveQuickPanel;
+    private readonly List<Button> _driveQuickButtons = new();
+    private double _driveQuickAvail = -1;
+    private Border _plusPreview;
+
+    // 悬停 / 选中
+    private readonly TreemapLayout _layout = new();
+    private int _hoverBoxIndex = -1;
+    private Point _hoverPos;
+    private bool _pointerInCanvas;
+    private int _hoverTipNode = -1;
+    private double _hoverTipHeight;
+
+    // 悬停详情控件
+    private readonly TextBlock _tipKind;
+    private readonly TextBlock _tipName;
+    private readonly TextBlock _tipPath;
+    private readonly ProgressBar _tipShareBar;
+    private readonly TextBlock _tipDisk;
+    private readonly TextBlock _tipLogical;
+    private readonly TextBlock _tipShare;
+    private readonly TextBlock _tipShareRoot;
+    private readonly TextBlock _tipExtra;
+
+    private CanvasTextFormat _fmtFolderHeader;
+    private CanvasTextFormat _fmtFileLabel;
+    private CanvasTextFormat _fmtCenter;
+
+    private DispatcherTimer _pollTimer;
+    private DispatcherTimer _filterTimer;
+    private DispatcherTimer _resizeTimer;
+    private DispatcherTimer _watchTimer;
+
+    public PaneView(MainWindow host)
+    {
+        _host = host;
+
+        Root = new Grid();
+        Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        Root.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+
+        // ---- 工具栏 ----
+        var toolbar = new Grid
+        {
+            ColumnSpacing = 8,
+            Margin = new Thickness(0, 2, 0, 8),
+        };
+        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (int i = 0; i < 5; i++) toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var navPanel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        BackButton = MakeToolbarButton("\uE72B", 13, "后退");
+        UpButton = MakeToolbarButton("\uE74A", 13, "上一级文件夹");
+        HomeButton = MakeToolbarButton("\uE80F", 13, "返回扫描根目录");
+        BackButton.Click += (_, _) => GoBack();
+        UpButton.Click += (_, _) => GoUp();
+        HomeButton.Click += (_, _) => { if (State.View != null && State.ViewRoot != 0) NavigateTo(0, true); };
+        navPanel.Children.Add(BackButton);
+        navPanel.Children.Add(UpButton);
+        navPanel.Children.Add(HomeButton);
+        Grid.SetColumn(navPanel, 0);
+        toolbar.Children.Add(navPanel);
+
+        PathBox = new AutoSuggestBox
+        {
+            Height = 32,
+            PlaceholderText = "输入或选择要扫描的磁盘 / 文件夹路径",
+            MaxSuggestionListHeight = 320,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        ToolTipService.SetToolTip(PathBox, "输入路径自动提示子文件夹，按 Enter 开始扫描");
+        PathBox.TextChanged += PathBox_TextChanged;
+        PathBox.SuggestionChosen += PathBox_SuggestionChosen;
+        PathBox.QuerySubmitted += PathBox_QuerySubmitted;
+        Grid.SetColumn(PathBox, 1);
+        toolbar.Children.Add(PathBox);
+
+        BrowseButton = MakeToolbarButton("\uE8B7", 15, "浏览文件夹");
+        BrowseButton.Width = 40;
+        BrowseButton.Click += BrowseButton_Click;
+        Grid.SetColumn(BrowseButton, 2);
+        toolbar.Children.Add(BrowseButton);
+
+        FilterBox = new TextBox
+        {
+            Width = 200,
+            Height = 32,
+            PlaceholderText = "过滤: *.mp4;>1GB;|*.tmp",
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        ToolTipService.SetToolTip(FilterBox,
+            "SpaceSniffer 风格过滤：文件名掩码(* ?)；大小(> < >= <=，如 >100MB)；排除前缀 |；文件夹掩码 \\name；多项用 ; 分隔");
+        FilterBox.TextChanged += FilterBox_TextChanged;
+        FilterBox.KeyDown += FilterBox_KeyDown;
+        Grid.SetColumn(FilterBox, 3);
+        toolbar.Children.Add(FilterBox);
+
+        ScanButton = new Button
+        {
+            Height = 32,
+            VerticalAlignment = VerticalAlignment.Center,
+            Content = BuildButtonContent("\uE768", 12, "扫描"),
+        };
+        if (Application.Current.Resources.TryGetValue("AccentButtonStyle", out object accentStyle) && accentStyle is Style st)
+            ScanButton.Style = st;
+        ToolTipService.SetToolTip(ScanButton, "开始扫描 (路径框中按 Enter 也可开始)");
+        ScanButton.Click += (_, _) => StartScan(PathBox.Text);
+        Grid.SetColumn(ScanButton, 4);
+        toolbar.Children.Add(ScanButton);
+
+        CancelButton = new Button
+        {
+            Height = 32,
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed,
+            Content = BuildButtonContent("\uE711", 12, "取消"),
+        };
+        CancelButton.Click += (_, _) =>
+        {
+            if (State.Session != null)
+            {
+                State.Session.Cancel();
+                CancelButton.IsEnabled = false;
+                State.LatestStatus = "正在取消扫描...";
+                _host.NotifyPaneStatus(this);
+            }
+        };
+        Grid.SetColumn(CancelButton, 5);
+        toolbar.Children.Add(CancelButton);
+
+        SettingsButton = MakeToolbarButton("\uE713", 15, "设置与导出");
+        SettingsButton.Width = 40;
+        SettingsButton.Click += (_, _) => _host.ShowSettingsMenu(SettingsButton);
+        Grid.SetColumn(SettingsButton, 6);
+        toolbar.Children.Add(SettingsButton);
+
+        Grid.SetRow(toolbar, 0);
+        Root.Children.Add(toolbar);
+
+        // ---- 内容区 ----
+        ContentCard = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
+            BorderBrush = MainWindow.ThemeBrushStatic("CardStrokeColorDefaultBrush"),
+            Background = MainWindow.ThemeBrushStatic("CardBackgroundFillColorDefaultBrush"),
+        };
+        Grid.SetRow(ContentCard, 1);
+        Root.Children.Add(ContentCard);
+
+        _contentGrid = new Grid();
+        ContentCard.Child = _contentGrid;
+
+        Canvas = new CanvasControl();
+        Canvas.Draw += Canvas_Draw;
+        Canvas.PointerMoved += Canvas_PointerMoved;
+        Canvas.PointerExited += Canvas_PointerExited;
+        Canvas.PointerPressed += Canvas_PointerPressed;
+        Canvas.DoubleTapped += Canvas_DoubleTapped;
+        Canvas.RightTapped += Canvas_RightTapped;
+        Canvas.SizeChanged += Canvas_SizeChanged;
+        _contentGrid.Children.Add(Canvas);
+
+        // 悬停详情面板
+        _tipKind = new TextBlock { Text = "文件夹", FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+        _tipKind.Foreground = MainWindow.ThemeBrushStatic("AccentTextFillColorPrimaryBrush");
+        _tipName = new TextBlock { Text = "", FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
+        _tipPath = new TextBlock { Text = "", FontSize = 11, TextWrapping = TextWrapping.Wrap };
+        _tipPath.Foreground = MainWindow.ThemeBrushStatic("TextFillColorSecondaryBrush");
+        _tipShareBar = new ProgressBar { Minimum = 0, Maximum = 100, Value = 0, Height = 6 };
+
+        var tipGrid = new Grid { ColumnSpacing = 10, RowSpacing = 6 };
+        tipGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        tipGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (int i = 0; i < 4; i++) tipGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var sec = MainWindow.ThemeBrushStatic("TextFillColorSecondaryBrush");
+        void AddTipRow(int row, string label, out TextBlock value)
+        {
+            var lb = new TextBlock { Text = label, FontSize = 12, Foreground = sec };
+            Grid.SetRow(lb, row);
+            tipGrid.Children.Add(lb);
+            var vb = new TextBlock
+            {
+                Text = "—",
+                FontSize = 12,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Right,
+            };
+            Grid.SetRow(vb, row);
+            Grid.SetColumn(vb, 1);
+            tipGrid.Children.Add(vb);
+            value = vb;
+        }
+        AddTipRow(0, "占用空间", out _tipDisk);
+        AddTipRow(1, "逻辑大小", out _tipLogical);
+        AddTipRow(2, "占当前视图", out _tipShare);
+        AddTipRow(3, "占扫描根目录", out _tipShareRoot);
+        _tipExtra = new TextBlock { Text = "", FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = sec };
+
+        var tipStack = new StackPanel { Spacing = 8 };
+        tipStack.Children.Add(_tipKind);
+        tipStack.Children.Add(_tipName);
+        tipStack.Children.Add(_tipPath);
+        tipStack.Children.Add(_tipShareBar);
+        tipStack.Children.Add(tipGrid);
+        tipStack.Children.Add(_tipExtra);
+
+        HoverTip = new Border
+        {
+            Visibility = Visibility.Collapsed,
+            IsHitTestVisible = false,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            Width = 372,
+            Padding = new Thickness(14, 12, 14, 12),
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
+            BorderBrush = MainWindow.ThemeBrushStatic("CardStrokeColorDefaultBrush"),
+            Background = MainWindow.ThemeBrushStatic("CardBackgroundFillColorSecondaryBrush"),
+            Child = tipStack,
+        };
+        _contentGrid.Children.Add(HoverTip);
+        _host.StyleHoverTip(HoverTip);
+
+        // 空状态页
+        _emptyState = BuildEmptyState(out _driveQuickPanel);
+        _contentGrid.Children.Add(_emptyState);
+        BuildDriveQuickButtons();
+
+        // 计时器
+        _filterTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
+        _filterTimer.Tick += (_, _) => { _filterTimer.Stop(); ApplyFilterNow(); };
+        _resizeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(70) };
+        _resizeTimer.Tick += (_, _) =>
+        {
+            _resizeTimer.Stop();
+            if (State.View != null) RebuildLayout();
+        };
+        _watchTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _watchTimer.Tick += (_, _) => WatchTick();
+
+        Root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => _host.ActivatePane(this)), true);
+        Root.Loaded += (_, _) => LayoutDriveQuickPanel(true);
+        UpdateNavButtons();
+    }
+
+    private static StackPanel BuildButtonContent(string glyph, double size, string text)
+    {
+        var sp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        sp.Children.Add(new FontIcon { Glyph = glyph, FontSize = size });
+        sp.Children.Add(new TextBlock { Text = text });
+        return sp;
+    }
+
+    private static Button MakeToolbarButton(string glyph, double iconSize, string tip)
+    {
+        var btn = new Button
+        {
+            Width = 32,
+            Height = 32,
+            Padding = new Thickness(0),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Content = new FontIcon { Glyph = glyph, FontSize = iconSize },
+        };
+        ToolTipService.SetToolTip(btn, tip);
+        return btn;
+    }
+
+    private StackPanel BuildEmptyState(out StackPanel drivePanel)
+    {
+        var panel = new StackPanel
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Center,
+            Spacing = 12,
+        };
+
+        var art = new Grid
+        {
+            Width = 150,
+            Height = 90,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            ColumnSpacing = 3,
+            RowSpacing = 3,
+        };
+        art.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(86) });
+        art.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        art.RowDefinitions.Add(new RowDefinition { Height = new GridLength(44) });
+        art.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        var b1 = new Border { CornerRadius = new CornerRadius(7), Background = new SolidColorBrush(Color.FromArgb(255, 0x6B, 0x5C, 0xE7)) };
+        Grid.SetRowSpan(b1, 2);
+        var b2 = new Border { CornerRadius = new CornerRadius(7), Background = new SolidColorBrush(Color.FromArgb(255, 0x27, 0xB5, 0xA3)) };
+        Grid.SetColumn(b2, 1);
+        var b3 = new Border { CornerRadius = new CornerRadius(7), Background = new SolidColorBrush(Color.FromArgb(255, 0xE6, 0xA2, 0x3C)) };
+        Grid.SetColumn(b3, 1);
+        Grid.SetRow(b3, 1);
+        art.Children.Add(b1);
+        art.Children.Add(b2);
+        art.Children.Add(b3);
+        panel.Children.Add(art);
+
+        panel.Children.Add(new TextBlock
+        {
+            Text = "选择一个磁盘或文件夹开始扫描",
+            FontSize = 18,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            TextAlignment = TextAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 6, 0, 0),
+        });
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Rust 多线程极速扫描 · 矩形树图直观展示空间占用",
+            FontSize = 13,
+            Foreground = MainWindow.ThemeBrushStatic("TextFillColorSecondaryBrush"),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            TextAlignment = TextAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+        });
+
+        drivePanel = new StackPanel
+        {
+            Spacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 4, 0, 0),
+        };
+        panel.Children.Add(drivePanel);
+        return panel;
+    }
+
+    private void BuildDriveQuickButtons()
+    {
+        _driveQuickButtons.Clear();
+        var drives = _host.Drives;
+        foreach (var d in drives)
+        {
+            string label = d.Name.TrimEnd('\\');
+            string content;
+            try
+            {
+                ulong free = (ulong)Math.Max(0L, d.AvailableFreeSpace);
+                ulong total = (ulong)Math.Max(0L, d.TotalSize);
+                content = total > 0
+                    ? $"{label}  ·  {Fmt.Human(total - free)} / {Fmt.Human(total)}"
+                    : $"{label}  ·  空闲 {Fmt.Human(free)}";
+            }
+            catch
+            {
+                content = label;
+            }
+            var btn = new Button
+            {
+                Content = content,
+                Tag = d.Name,
+                MinWidth = 0,
+                HorizontalAlignment = HorizontalAlignment.Center,
+            };
+            btn.Click += (_, _) =>
+            {
+                if (btn.Tag is string path)
+                {
+                    PathBox.Text = path;
+                    StartScan(path);
+                }
+            };
+            _driveQuickButtons.Add(btn);
+        }
+        LayoutDriveQuickPanel(true);
+    }
+
+    private void LayoutDriveQuickPanel(bool force = false)
+    {
+        if (_driveQuickPanel == null) return;
+        double avail = Root.ActualWidth > 200 ? Root.ActualWidth - 60 : 1100;
+        if (!force && Math.Abs(avail - _driveQuickAvail) < 1.0) return;
+        _driveQuickAvail = avail;
+        // 先解除旧行对按钮的父子关系，否则重新分组时会因按钮仍有父级而抛异常
+        foreach (var child in _driveQuickPanel.Children)
+        {
+            if (child is Panel p) p.Children.Clear();
+        }
+        _driveQuickPanel.Children.Clear();
+        const double gap = 8;
+        StackPanel row = null;
+        double used = 0;
+        foreach (var b in _driveQuickButtons)
+        {
+            b.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            double w = b.DesiredSize.Width;
+            if (row == null || (used > 0 && used + gap + w > avail))
+            {
+                row = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = gap,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                };
+                _driveQuickPanel.Children.Add(row);
+                used = 0;
+            }
+            row.Children.Add(b);
+            used += (used > 0 ? gap : 0) + w;
+        }
+    }
+
+    // ==================== 空状态 / 预览页 ====================
+
+    public void ShowEmptyPage()
+    {
+        EmptyStateVisibility(true);
+        _emptyState.Visibility = Visibility.Visible;
+        UpdateNavButtons();
+        Canvas.Invalidate();
+    }
+
+    private void EmptyStateVisibility(bool visible)
+    {
+        _emptyState.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>分屏悬停预览：整个面板（含工具栏）已就位，内容区显示大加号页。</summary>
+    public void ShowPlusPreview()
+    {
+        _emptyState.Visibility = Visibility.Collapsed;
+        if (_plusPreview == null)
+        {
+            _plusPreview = new Border
+            {
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                Child = new FontIcon
+                {
+                    Glyph = "\uE710",
+                    FontSize = 52,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                },
+            };
+            _contentGrid.Children.Add(_plusPreview);
+        }
+        _plusPreview.Visibility = Visibility.Visible;
+        ContentCard.BorderThickness = new Thickness(2);
+        ContentCard.BorderBrush = new SolidColorBrush(Color.FromArgb(0xCC, 0x60, 0xCD, 0xFF));
+    }
+
+    /// <summary>点击确认分屏：加号页原地变为新建页，面板恢复正常边框。</summary>
+    public void CommitNewPage()
+    {
+        if (_plusPreview != null)
+        {
+            _contentGrid.Children.Remove(_plusPreview);
+            _plusPreview = null;
+        }
+        ContentCard.BorderThickness = new Thickness(1);
+        ContentCard.BorderBrush = MainWindow.ThemeBrushStatic("CardStrokeColorDefaultBrush");
+        State.View = null;
+        State.LatestStatus = "就绪";
+        State.StatusRight = "";
+        _emptyState.Visibility = Visibility.Visible;
+        CancelButton.Visibility = Visibility.Collapsed;
+        CancelButton.IsEnabled = true;
+        ScanButton.IsEnabled = true;
+        PathBox.IsEnabled = true;
+        BrowseButton.IsEnabled = true;
+        FilterBox.IsEnabled = true;
+        UpdateNavButtons();
+        LayoutDriveQuickPanel(true);
+        Canvas.Invalidate();
+    }
+
+    // ==================== 主题 ====================
+
+    public void OnThemeChanged()
+    {
+        _host.StyleHoverTip(HoverTip);
+        Canvas.Invalidate();
+    }
+
+    public void ApplyFps(int fps)
+    {
+        if (_pollTimer != null)
+        {
+            var iv = TimeSpan.FromMilliseconds(1000.0 / Math.Max(1, fps));
+            if (_pollTimer.Interval != iv) _pollTimer.Interval = iv;
+        }
+    }
+
+    // ==================== 路径框 ====================
+
+    private void PathBox_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
+    {
+        if (_switchingText || _pathSuggestSuppress) return;
+        if (args.Reason != AutoSuggestionBoxTextChangeReason.UserInput)
+        {
+            sender.IsSuggestionListOpen = false;
+            return;
+        }
+        var suggestions = BuildPathSuggestions(sender.Text);
+        sender.ItemsSource = suggestions;
+        sender.IsSuggestionListOpen = suggestions.Count > 0;
+    }
+
+    private void PathBox_SuggestionChosen(AutoSuggestBox sender, AutoSuggestBoxSuggestionChosenEventArgs args)
+    {
+        if (args.SelectedItem is string s)
+        {
+            _pathSuggestSuppress = true;
+            sender.Text = s.EndsWith('\\') ? s : s + "\\";
+            _pathSuggestSuppress = false;
+        }
+    }
+
+    private void PathBox_QuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
+    {
+        string path = args.ChosenSuggestion as string ?? args.QueryText ?? sender.Text;
+        StartScan(path);
+    }
+
+    private List<string> BuildPathSuggestions(string raw)
+    {
+        var result = new List<string>();
+        string text = (raw ?? string.Empty).Trim().Trim('"').Replace('/', '\\');
+        if (text.Length == 0)
+        {
+            foreach (var d in _host.Drives) result.Add(d.Name);
+            return result;
+        }
+        if (text.Length <= 2 && (text.Length == 1 || text[1] == ':'))
+        {
+            foreach (var d in _host.Drives)
+            {
+                if (d.Name.StartsWith(text, StringComparison.OrdinalIgnoreCase)) result.Add(d.Name);
+            }
+            return result;
+        }
+        int sep = text.LastIndexOf('\\');
+        if (sep < 0) return result;
+        string dirPart;
+        string prefix;
+        if (sep == text.Length - 1)
+        {
+            dirPart = text;
+            prefix = string.Empty;
+        }
+        else
+        {
+            dirPart = text[..(sep + 1)];
+            prefix = text[(sep + 1)..];
+        }
+        if (dirPart.Length == 2 && dirPart[1] == ':') dirPart += "\\";
+        try
+        {
+            if (!Directory.Exists(dirPart)) return result;
+            foreach (string dir in Directory.EnumerateDirectories(dirPart))
+            {
+                string name = Path.GetFileName(dir);
+                if (name.Length == 0) continue;
+                if (prefix.Length > 0 && !name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+                result.Add(dir.EndsWith('\\') ? dir : dir + "\\");
+            }
+        }
+        catch
+        {
+            // 无权限 / 路径不可访问时不提示
+        }
+        result.Sort(StringComparer.OrdinalIgnoreCase);
+        if (result.Count > 15) result.RemoveRange(15, result.Count - 15);
+        return result;
+    }
+
+    private async void BrowseButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FolderPicker();
+            picker.FileTypeFilter.Add("*");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(_host));
+            var folder = await picker.PickSingleFolderAsync();
+            if (folder != null)
+            {
+                PathBox.Text = folder.Path;
+            }
+        }
+        catch (Exception ex)
+        {
+            _host.ShowMessage("无法选择文件夹", ex.Message, InfoBarSeverity.Warning);
+        }
+    }
+
+    // ==================== 过滤 ====================
+
+    private void FilterBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_switchingText) return;
+        if (State.View == null || State.Scanning) return;
+        _filterTimer.Stop();
+        _filterTimer.Start();
+    }
+
+    private void FilterBox_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter)
+        {
+            e.Handled = true;
+            ApplyFilterNow();
+        }
+    }
+
+    private void ApplyFilterNow()
+    {
+        _filterTimer.Stop();
+        if (State.View == null || State.Scanning || State.View.Count == 0) return;
+        State.FilterText = FilterBox.Text ?? string.Empty;
+        var spec = FilterSpec.Parse(State.FilterText);
+        if (spec.Expression == State.Filter.Expression) return;
+        State.Filter = spec;
+        State.View.ApplyFilter(State.Filter);
+        if (State.ViewRoot >= State.View.Count || State.View.Excluded[State.ViewRoot] != 0)
+        {
+            State.ViewRoot = 0;
+            State.NavBack.Clear();
+        }
+        if (State.SelectedNode >= 0 && (State.SelectedNode >= State.View.Count || State.View.Excluded[State.SelectedNode] != 0))
+        {
+            State.SelectedNode = -1;
+        }
+        RebuildLayout();
+        UpdateNavButtons();
+        UpdateStatusAfterScan();
+        _host.SaveLastFilter(State.FilterText);
+    }
+
+    // ==================== 扫描生命周期 ====================
+
+    public void StartScan(string rawPath)
+    {
+        if (State.Scanning) return;
+        string root = ScanSession.NormalizeRoot(rawPath ?? string.Empty);
+        if (root.Length == 0)
+        {
+            _host.ShowMessage("无法扫描", "请输入要扫描的磁盘或文件夹路径。", InfoBarSeverity.Warning);
+            return;
+        }
+        if (!Directory.Exists(root))
+        {
+            _host.ShowMessage("无法扫描", $"找不到目录：{root}", InfoBarSeverity.Error);
+            return;
+        }
+        StopWatcher();
+        _filterTimer.Stop();
+        _resizeTimer.Stop();
+        if (State.Session != null)
+        {
+            State.Session.Dispose();
+            State.Session = null;
+        }
+        DisposeScanData();
+
+        SetPathText(root);
+        State.PathInput = root;
+        State.RootPath = root;
+        State.FilterText = FilterBox.Text ?? string.Empty;
+        _host.SaveLastPath(root);
+
+        ScanSession session;
+        try
+        {
+            session = ScanSession.Start(root, _host.ScanThreads);
+        }
+        catch (Exception ex)
+        {
+            _host.ShowMessage("无法扫描", ex.Message, InfoBarSeverity.Error);
+            return;
+        }
+        State.Session = session;
+        State.Scanning = true;
+        State.Watch = Stopwatch.StartNew();
+        State.Live = new LiveScanData();
+        State.Filter = FilterSpec.Parse(FilterBox.Text ?? string.Empty);
+        State.View = new ScanView();
+        State.View.BeginLive(State.Live, State.Filter, 1024);
+        State.ViewRoot = 0;
+        State.NavBack.Clear();
+        State.SelectedNode = -1;
+        _hoverBoxIndex = -1;
+        _pointerInCanvas = false;
+        HideHoverTip();
+        SetScanningUi(true, root);
+        State.LatestStatus = $"正在扫描 {root} ...";
+        State.StatusRight = "";
+        _host.NotifyPaneTitle(this);
+        _host.NotifyPaneStatus(this);
+        StartPollTimer();
+    }
+
+    private void SetPathText(string text)
+    {
+        _switchingText = true;
+        PathBox.Text = text ?? string.Empty;
+        _switchingText = false;
+    }
+
+    public void SetInputTexts(string path, string filter)
+    {
+        _switchingText = true;
+        PathBox.Text = path ?? string.Empty;
+        FilterBox.Text = filter ?? string.Empty;
+        _switchingText = false;
+    }
+
+    public void SyncTextsToState()
+    {
+        State.PathInput = PathBox.Text ?? string.Empty;
+        State.FilterText = FilterBox.Text ?? string.Empty;
+    }
+
+    private void DisposeScanData()
+    {
+        if (State.Result != null)
+        {
+            State.Result.Dispose();
+            State.Result = null;
+        }
+        if (State.Live != null)
+        {
+            State.Live.Dispose();
+            State.Live = null;
+        }
+        State.View = null;
+        _layout.Boxes.Clear();
+        State.ViewRoot = 0;
+        State.NavBack.Clear();
+        State.SelectedNode = -1;
+        _hoverBoxIndex = -1;
+        _pointerInCanvas = false;
+        State.Filter = FilterSpec.Empty;
+        HideHoverTip();
+    }
+
+    private void SetScanningUi(bool scanning, string root)
+    {
+        ScanButton.IsEnabled = !scanning;
+        CancelButton.IsEnabled = true;
+        CancelButton.Visibility = scanning ? Visibility.Visible : Visibility.Collapsed;
+        PathBox.IsEnabled = !scanning;
+        BrowseButton.IsEnabled = !scanning;
+        FilterBox.IsEnabled = !scanning;
+        if (scanning)
+        {
+            _emptyState.Visibility = Visibility.Collapsed;
+            State.LatestStatus = $"正在扫描 {root} ...";
+            State.StatusRight = "";
+            BackButton.IsEnabled = false;
+            UpButton.IsEnabled = false;
+            HomeButton.IsEnabled = false;
+            Canvas.Invalidate();
+        }
+        else
+        {
+            _emptyState.Visibility = State.View == null ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    private void StartPollTimer()
+    {
+        if (_pollTimer == null)
+        {
+            _pollTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(1000.0 / Math.Max(1, _host.RefreshFps)),
+            };
+            _pollTimer.Tick += (_, _) => PollTick();
+        }
+        ApplyFps(_host.RefreshFps);
+        if (!_pollTimer.IsEnabled) _pollTimer.Start();
+    }
+
+    private void PollTick()
+    {
+        if (_disposed) return;
+        try
+        {
+            PollOnce();
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write("PollTimer_Tick", ex);
+            Abort("扫描失败");
+            _host.ShowMessage("扫描后处理失败", ex.Message, InfoBarSeverity.Error);
+        }
+        if (!State.Scanning && _pollTimer != null && _pollTimer.IsEnabled) _pollTimer.Stop();
+    }
+
+    private void PollOnce()
+    {
+        if (!State.Scanning) return;
+        if (State.Session == null)
+        {
+            State.Scanning = false;
+            _host.NotifyPaneTitle(this);
+            return;
+        }
+        string currentRoot = State.Session.Root;
+        DmProgress p;
+        try
+        {
+            p = State.Session.Poll();
+        }
+        catch
+        {
+            Abort("就绪");
+            return;
+        }
+        if (p.State == DmNative.StateRunning)
+        {
+            if (State.Live != null && State.View != null &&
+                State.Session.RefreshLive(State.Live) && State.Live.Count > State.View.Count)
+            {
+                State.View.SyncLive();
+                if (State.View.Count > 0)
+                {
+                    if (State.ViewRoot >= State.View.Count || State.View.Excluded[State.ViewRoot] != 0)
+                    {
+                        State.ViewRoot = 0;
+                        State.NavBack.Clear();
+                    }
+                    if (State.SelectedNode >= State.View.Count ||
+                        (State.SelectedNode >= 0 && State.View.Excluded[State.SelectedNode] != 0))
+                    {
+                        State.SelectedNode = -1;
+                    }
+                    RebuildLayout();
+                    UpdateNavButtons();
+                    UpdateStatusRightView();
+                }
+            }
+            State.LatestStatus =
+                $"正在扫描 {currentRoot} · 文件夹 {Fmt.Count(p.Dirs)} · 文件 {Fmt.Count(p.Files)} · 占用 {Fmt.Human(p.Disk)} · {p.ElapsedMs / 1000.0:0.0} 秒";
+            _host.NotifyPaneStatus(this);
+            return;
+        }
+
+        if (p.State == DmNative.StateCancelled)
+        {
+            Abort("已取消扫描");
+            return;
+        }
+        if (p.State == DmNative.StateError)
+        {
+            string message = p.ErrorCode == 1 ? "路径无效或不是文件夹：" + currentRoot : "扫描线程启动失败。";
+            Abort("就绪");
+            State.LatestStatus = "扫描失败";
+            _host.NotifyPaneStatus(this);
+            _host.ShowMessage("扫描失败", message, InfoBarSeverity.Error);
+            _host.NotifyPaneTitle(this);
+            return;
+        }
+
+        string keepRootPath = State.PendingViewRootPath ??
+            (State.View != null && State.View.Count > 0 && State.ViewRoot >= 0 && State.ViewRoot < State.View.Count
+                ? State.View.Data.GetPath(State.ViewRoot) : null);
+        bool hadSelection = State.View != null && State.SelectedNode >= 0 && State.SelectedNode < State.View.Count;
+        string keepSelPath = State.PendingSelectPath ??
+            (hadSelection ? State.View.Data.GetPath(State.SelectedNode) : null);
+        State.PendingViewRootPath = null;
+        State.PendingSelectPath = null;
+
+        ScanResult nativeResult = State.Session.TakeResult();
+        State.Session.Dispose();
+        State.Session = null;
+        if (nativeResult == null)
+        {
+            Abort("扫描失败");
+            _host.ShowMessage("扫描失败", "无法读取扫描结果。", InfoBarSeverity.Error);
+            return;
+        }
+        MutableScanData result;
+        try
+        {
+            result = MutableScanData.FromScanResult(nativeResult);
+        }
+        finally
+        {
+            nativeResult.Dispose();
+        }
+        if (State.Live != null)
+        {
+            State.Live.Dispose();
+            State.Live = null;
+        }
+        State.Result = result;
+        State.WallMs = State.Watch != null ? State.Watch.Elapsed.TotalMilliseconds : 0;
+        State.Watch = null;
+        State.Scanning = false;
+        State.View = new ScanView(result);
+        State.Filter = FilterSpec.Parse(State.FilterText ?? string.Empty);
+        if (!State.Filter.IsEmpty) State.View.ApplyFilter(State.Filter);
+        State.ViewRoot = 0;
+        if (!string.IsNullOrEmpty(keepRootPath))
+        {
+            int mapped = result.FindNodeByPath(keepRootPath);
+            if (mapped > 0 && mapped < State.View.Count && (State.Filter.IsEmpty || State.View.Excluded[mapped] == 0))
+                State.ViewRoot = mapped;
+        }
+        State.SelectedNode = -1;
+        if (!string.IsNullOrEmpty(keepSelPath))
+        {
+            int mapped = result.FindNodeByPath(keepSelPath);
+            if (mapped >= 0 && mapped < State.View.Count && (State.Filter.IsEmpty || State.View.Excluded[mapped] == 0))
+                State.SelectedNode = mapped;
+        }
+        State.NavBack.Clear();
+        State.LatestStatus = ComputeStatusAfterScan();
+        _host.NotifyPaneTitle(this);
+        StartWatcher();
+        SetScanningUi(false, null);
+        RebuildLayout();
+        UpdateNavButtons();
+        UpdateStatusAfterScan();
+        _host.SaveLastFilter(State.FilterText);
+    }
+
+    public void Abort(string status)
+    {
+        StopWatcher();
+        if (State.Result != null)
+        {
+            try { State.Result.Dispose(); } catch { }
+            State.Result = null;
+        }
+        if (State.Session != null)
+        {
+            try { State.Session.Dispose(); } catch { }
+            State.Session = null;
+        }
+        if (State.Live != null)
+        {
+            try { State.Live.Dispose(); } catch { }
+            State.Live = null;
+        }
+        State.View = null;
+        State.Watch = null;
+        State.ViewRoot = 0;
+        State.NavBack.Clear();
+        State.SelectedNode = -1;
+        State.Filter = FilterSpec.Empty;
+        State.WallMs = 0;
+        State.Scanning = false;
+        State.LatestStatus = status;
+        State.StatusRight = "";
+        State.PendingViewRootPath = null;
+        State.PendingSelectPath = null;
+        _host.NotifyPaneTitle(this);
+
+        _layout.Boxes.Clear();
+        _hoverBoxIndex = -1;
+        _pointerInCanvas = false;
+        HideHoverTip();
+        SetScanningUi(false, null);
+        _emptyState.Visibility = Visibility.Visible;
+        _host.NotifyPaneStatus(this);
+        Canvas.Invalidate();
+    }
+
+    public string ComputeStatusAfterScan()
+    {
+        if (State.Result == null || State.View == null)
+            return string.IsNullOrEmpty(State.LatestStatus) ? "就绪" : State.LatestStatus;
+        ulong totalFiles = State.View.Count > 0 ? State.View.Data.GetNode(0).FileCount : 0;
+        ulong totalDirs = State.View.Count > 0 ? State.View.Data.GetNode(0).DirCount + 1 : 0;
+        string text =
+            $"{Fmt.Count(totalDirs)} 个文件夹 · {Fmt.Count(totalFiles)} 个文件 · 占用 {Fmt.Human(State.View.TotalDisk)} · 逻辑 {Fmt.Human(State.View.TotalSize)} · 耗时 {State.WallMs / 1000.0:0.00} 秒";
+        if (State.View.IsFiltered)
+            text += $" · 已过滤：{State.Filter.Expression}（匹配文件 {Fmt.Count(State.View.TotalFiles)} 个）";
+        return text;
+    }
+
+    // ==================== 增量监听 ====================
+
+    private void StartWatcher()
+    {
+        StopWatcher();
+        if (State.Result == null || State.View == null) return;
+        string root = State.Result.RootPath;
+        if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) return;
+        FileSystemWatcher w = null;
+        try
+        {
+            w = new FileSystemWatcher(root)
+            {
+                IncludeSubdirectories = true,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName |
+                               NotifyFilters.Size | NotifyFilters.LastWrite | NotifyFilters.CreationTime,
+                InternalBufferSize = 64 * 1024,
+            };
+            w.Created += (_, e) => EnqueueWatch(0, e.FullPath);
+            w.Changed += (_, e) => EnqueueWatch(1, e.FullPath);
+            w.Deleted += (_, e) => EnqueueWatch(2, e.FullPath);
+            w.Renamed += (_, e) =>
+            {
+                EnqueueWatch(3, e.OldFullPath);
+                EnqueueWatch(4, e.FullPath);
+            };
+            w.Error += (_, _) => { State.WatchOverflow = true; };
+            State.Watcher = w;
+            w.EnableRaisingEvents = true;
+            if (!_watchTimer.IsEnabled) _watchTimer.Start();
+        }
+        catch
+        {
+            State.Watcher = null;
+            if (w != null)
+            {
+                try { w.Dispose(); } catch { }
+            }
+        }
+    }
+
+    private void StopWatcher()
+    {
+        var w = State.Watcher;
+        State.Watcher = null;
+        if (w != null)
+        {
+            try
+            {
+                w.EnableRaisingEvents = false;
+                w.Dispose();
+            }
+            catch
+            {
+                // ignore
+            }
+        }
+        while (State.WatchQueue.TryDequeue(out _)) { }
+        State.WatchOverflow = false;
+        State.PendingFullRescan = false;
+        if (_watchTimer != null && _watchTimer.IsEnabled) _watchTimer.Stop();
+    }
+
+    private void EnqueueWatch(byte kind, string path)
+    {
+        if (string.IsNullOrEmpty(path)) return;
+        if (State.Watcher == null) return;
+        State.WatchQueue.Enqueue(new WatchEvent(kind, path));
+    }
+
+    private void WatchTick()
+    {
+        if (_disposed) return;
+        if (State.Watcher == null && !State.WatchOverflow)
+        {
+            _watchTimer.Stop();
+            return;
+        }
+        try
+        {
+            if (State.WatchOverflow)
+            {
+                State.WatchOverflow = false;
+                while (State.WatchQueue.TryDequeue(out _)) { }
+                if (State.Scanning)
+                {
+                    State.PendingFullRescan = true;
+                    return;
+                }
+                FullRescanInPlace();
+                return;
+            }
+            if (State.WatchQueue.IsEmpty) return;
+            ProcessWatchEvents();
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write("WatchTimer_Tick", ex);
+        }
+    }
+
+    private void ProcessWatchEvents()
+    {
+        var affected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (State.WatchQueue.TryDequeue(out WatchEvent ev))
+        {
+            string p = ev.Path;
+            if (string.IsNullOrEmpty(p)) continue;
+            if (ev.Kind == 1 && Directory.Exists(p)) continue;
+            affected.Add(p);
+        }
+        if (affected.Count == 0) return;
+        ApplyIncrementalChanges(affected);
+    }
+
+    public void ApplyIncrementalChanges(IEnumerable<string> changedPaths)
+    {
+        if (changedPaths == null || State.Result == null || State.View == null) return;
+        var data = State.Result;
+        ulong cluster = data.Info.ClusterSize > 0 ? data.Info.ClusterSize : 4096;
+
+        string viewRootPath = State.ViewRoot > 0 && State.ViewRoot < State.View.Count ? data.GetPath(State.ViewRoot) : null;
+        string selPath = State.SelectedNode >= 0 && State.SelectedNode < State.View.Count &&
+                         (data.GetNode(State.SelectedNode).Flags & MutableScanData.FlagDeleted) == 0
+            ? data.GetPath(State.SelectedNode) : null;
+
+        var paths = new List<string>(changedPaths);
+        paths.Sort((a, b) => a.Length.CompareTo(b.Length));
+        var rescannedDirs = new List<string>();
+        foreach (string path in paths)
+        {
+            string norm = path.TrimEnd('\\', '/');
+            bool covered = false;
+            for (int i = 0; i < rescannedDirs.Count; i++)
+            {
+                string d = rescannedDirs[i];
+                if (norm.Equals(d, StringComparison.OrdinalIgnoreCase) ||
+                    norm.StartsWith(d + "\\", StringComparison.OrdinalIgnoreCase))
+                {
+                    covered = true;
+                    break;
+                }
+            }
+            if (covered) continue;
+
+            if (Directory.Exists(path))
+            {
+                rescannedDirs.Add(norm);
+                data.RescanDirectoryOrAncestor(path, cluster);
+            }
+            else if (File.Exists(path))
+            {
+                data.UpsertFileByPath(path, cluster);
+            }
+            else
+            {
+                data.ApplyPathChange(path, cluster);
+            }
+        }
+
+        State.View.ApplyFilter(State.Filter);
+        RestoreViewAndSelection(data, viewRootPath, selPath);
+        State.LatestStatus = ComputeStatusAfterScan();
+        RebuildLayout();
+        UpdateNavButtons();
+        UpdateStatusAfterScan();
+    }
+
+    public void FullRescanInPlace()
+    {
+        if (State.Result == null || State.View == null) return;
+        var data = State.Result;
+        ulong cluster = data.Info.ClusterSize > 0 ? data.Info.ClusterSize : 4096;
+        string viewRootPath = State.ViewRoot > 0 && State.ViewRoot < State.View.Count ? data.GetPath(State.ViewRoot) : null;
+        string selPath = State.SelectedNode >= 0 && State.SelectedNode < State.View.Count &&
+                         (data.GetNode(State.SelectedNode).Flags & MutableScanData.FlagDeleted) == 0
+            ? data.GetPath(State.SelectedNode) : null;
+        data.RescanRoot(cluster);
+        State.View.ApplyFilter(State.Filter);
+        RestoreViewAndSelection(data, viewRootPath, selPath);
+        State.LatestStatus = ComputeStatusAfterScan();
+        RebuildLayout();
+        UpdateNavButtons();
+        UpdateStatusAfterScan();
+    }
+
+    private void RestoreViewAndSelection(MutableScanData data, string viewRootPath, string selPath)
+    {
+        int newRoot = 0;
+        if (!string.IsNullOrEmpty(viewRootPath))
+        {
+            int mapped = data.FindNodeByPath(viewRootPath);
+            if (mapped > 0 && mapped < State.View.Count && (State.Filter.IsEmpty || State.View.Excluded[mapped] == 0))
+                newRoot = mapped;
+        }
+        if (newRoot != State.ViewRoot)
+        {
+            State.ViewRoot = newRoot;
+            State.NavBack.Clear();
+        }
+        State.SelectedNode = -1;
+        if (!string.IsNullOrEmpty(selPath))
+        {
+            int mapped = data.FindNodeByPath(selPath);
+            if (mapped >= 0 && mapped < State.View.Count && (State.Filter.IsEmpty || State.View.Excluded[mapped] == 0))
+                State.SelectedNode = mapped;
+        }
+    }
+
+    // ==================== 导航 / 状态 ====================
+
+    private void NavigateTo(int node, bool pushBack)
+    {
+        if (State.View == null || node < 0 || node >= State.View.Count) return;
+        if (node == State.ViewRoot) return;
+        if (pushBack) State.NavBack.Add(State.ViewRoot);
+        State.ViewRoot = node;
+        State.SelectedNode = -1;
+        RebuildLayout();
+        UpdateNavButtons();
+        UpdateStatusRightView();
+        _host.NotifyPaneStatus(this);
+    }
+
+    private void GoBack()
+    {
+        if (State.NavBack.Count == 0 || State.View == null) return;
+        int prev = State.NavBack[^1];
+        State.NavBack.RemoveAt(State.NavBack.Count - 1);
+        if (prev < 0 || prev >= State.View.Count) return;
+        State.ViewRoot = prev;
+        State.SelectedNode = -1;
+        RebuildLayout();
+        UpdateNavButtons();
+        UpdateStatusRightView();
+        _host.NotifyPaneStatus(this);
+    }
+
+    private void GoUp()
+    {
+        if (State.View == null || State.ViewRoot == 0 || State.View.Count == 0) return;
+        int parent = State.View.Data.GetNode(State.ViewRoot).Parent;
+        if (parent >= 0) NavigateTo(parent, true);
+    }
+
+    private void UpdateNavButtons()
+    {
+        bool hasData = State.View != null && State.View.Count > 0;
+        BackButton.IsEnabled = hasData && State.NavBack.Count > 0;
+        UpButton.IsEnabled = hasData && State.ViewRoot != 0;
+        HomeButton.IsEnabled = hasData && State.ViewRoot != 0;
+    }
+
+    private void UpdateStatusRightView()
+    {
+        if (State.View == null || State.View.Count == 0) return;
+        if (State.ViewRoot != 0 && State.ViewRoot < State.View.Count)
+            State.StatusRight = $"当前视图：{State.View.Data.GetName(State.ViewRoot)}（占根目录 {Fmt.Percent(State.View.Disk[State.ViewRoot], State.View.Disk[0])}）";
+        else
+            State.StatusRight = "";
+    }
+
+    private void UpdateStatusAfterScan()
+    {
+        if (State.Result == null || State.View == null) return;
+        State.LatestStatus = ComputeStatusAfterScan();
+        UpdateStatusRightView();
+        _host.NotifyPaneStatus(this);
+    }
+
+    // ==================== 渲染 ====================
+
+    private void EnsureFormats()
+    {
+        if (_fmtFolderHeader != null) return;
+        const string family = "Segoe UI Variable Text";
+        _fmtFolderHeader = MakeFormat(family, 12f, Microsoft.UI.Text.FontWeights.SemiBold);
+        _fmtFileLabel = MakeFormat(family, 11f, Microsoft.UI.Text.FontWeights.Normal);
+        _fmtCenter = MakeFormat(family, 14f, Microsoft.UI.Text.FontWeights.Normal);
+    }
+
+    private static CanvasTextFormat MakeFormat(string family, float size, FontWeight weight)
+    {
+        var fmt = new CanvasTextFormat
+        {
+            FontFamily = family,
+            FontSize = size,
+            FontWeight = weight,
+            WordWrapping = CanvasWordWrapping.NoWrap,
+            VerticalAlignment = CanvasVerticalAlignment.Center,
+        };
+        try
+        {
+            fmt.TrimmingGranularity = CanvasTextTrimmingGranularity.Character;
+            fmt.TrimmingSign = CanvasTrimmingSign.Ellipsis;
+        }
+        catch
+        {
+            // older Win2D: text is clipped to the layout rect instead
+        }
+        return fmt;
+    }
+
+    private void RebuildLayout()
+    {
+        if (State.View == null)
+        {
+            _hoverBoxIndex = -1;
+            HideHoverTip();
+            Canvas.Invalidate();
+            return;
+        }
+        float w = (float)Canvas.ActualWidth;
+        float h = (float)Canvas.ActualHeight;
+        if (w < 8f || h < 8f)
+        {
+            w = 900f;
+            h = 560f;
+        }
+        _layout.Build(State.View, State.ViewRoot, w, h);
+        if (_pointerInCanvas && State.View.Count > 0)
+        {
+            _hoverBoxIndex = _layout.HitTest((float)_hoverPos.X, (float)_hoverPos.Y);
+            if (_hoverBoxIndex >= 0) UpdateHoverTip();
+            else HideHoverTip();
+        }
+        else
+        {
+            _hoverBoxIndex = -1;
+            HideHoverTip();
+        }
+        Canvas.Invalidate();
+    }
+
+    private void Canvas_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        LayoutDriveQuickPanel();
+        if (State.View == null) return;
+        _resizeTimer.Stop();
+        _resizeTimer.Start();
+    }
+
+    private void Canvas_Draw(CanvasControl sender, CanvasDrawEventArgs args)
+    {
+        var ds = args.DrawingSession;
+        var pal = _host.Palette ?? TreemapPalette.Create(_host.IsDarkTheme());
+        float w = (float)sender.ActualWidth;
+        float h = (float)sender.ActualHeight;
+        ds.Clear(pal.CanvasBg);
+        if (State.View == null) return;
+        if (_layout.Boxes.Count == 0)
+        {
+            DrawCenterMessage(ds, State.Scanning ? "正在扫描…" : "当前视图没有可显示的占用项", w, h, pal);
+            return;
+        }
+        EnsureFormats();
+        var boxes = _layout.Boxes;
+        for (int i = 0; i < boxes.Count; i++)
+        {
+            DrawBox(ds, boxes[i], pal);
+        }
+        if (State.SelectedNode >= 0)
+        {
+            int si = _layout.FindBoxForNode(State.SelectedNode);
+            if (si >= 0) DrawHighlight(ds, boxes[si], pal.SelectBorder, 2.5f, 0);
+        }
+        if (_hoverBoxIndex >= 0 && _hoverBoxIndex < boxes.Count)
+        {
+            var hb = boxes[_hoverBoxIndex];
+            DrawHighlight(ds, hb, pal.HoverBorder, 2f, 0x1E);
+        }
+    }
+
+    private void DrawBox(CanvasDrawingSession ds, in TreemapBox b, TreemapPalette pal)
+    {
+        var view = State.View;
+        var rect = new Rect(b.X, b.Y, b.W, b.H);
+        if (b.Kind == 1)
+        {
+            var accents = pal.FolderAccents;
+            Color accent = accents[b.Depth % accents.Length];
+            ds.FillRectangle(rect, pal.FolderFill);
+            if (b.HasHeader == 1)
+            {
+                var hr = new Rect(b.X, b.Y, b.W, b.HeaderH);
+                byte ha = (byte)(pal.Dark ? 0x66 : 0x40);
+                ds.FillRectangle(hr, TreemapPalette.WithAlpha(accent, ha));
+                string name = view.Data.GetName(b.Node);
+                string label = b.W >= 150f ? name + "   " + Fmt.Human(view.Disk[b.Node]) : name;
+                var tr = new Rect(b.X + 6, b.Y, Math.Max(0, b.W - 12), b.HeaderH);
+                ds.DrawText(label, tr, pal.HeaderText, _fmtFolderHeader);
+            }
+            float thickness = b.W > 80f ? 1.3f : 1f;
+            byte ba = (byte)(pal.Dark ? 0xB0 : 0x90);
+            ds.DrawRectangle(rect, TreemapPalette.WithAlpha(accent, ba), thickness);
+        }
+        else
+        {
+            Color fill = pal.CategoryColors[b.Category % pal.CategoryColors.Length];
+            ds.FillRectangle(rect, fill);
+            if (b.W >= 64f && b.H >= 18f)
+            {
+                string name = view.Data.GetName(b.Node);
+                var tr = new Rect(b.X + 4, b.Y, b.W - 8, b.H);
+                ds.DrawText(name, tr, pal.FileLabel, _fmtFileLabel);
+            }
+            if (b.W >= 3f && b.H >= 3f)
+            {
+                ds.DrawRectangle(rect, pal.TileStroke, 1f);
+            }
+        }
+    }
+
+    private static void DrawHighlight(CanvasDrawingSession ds, in TreemapBox b, Color color, float stroke, byte overlayAlpha)
+    {
+        if (b.W < 2f || b.H < 2f) return;
+        if (overlayAlpha > 0)
+        {
+            ds.FillRectangle(new Rect(b.X, b.Y, b.W, b.H), Color.FromArgb(overlayAlpha, 255, 255, 255));
+        }
+        float inset = stroke / 2f;
+        var r = new Rect(b.X + inset, b.Y + inset, Math.Max(0, b.W - stroke), Math.Max(0, b.H - stroke));
+        ds.DrawRectangle(r, color, stroke);
+    }
+
+    private void DrawCenterMessage(CanvasDrawingSession ds, string text, float w, float h, TreemapPalette pal)
+    {
+        EnsureFormats();
+        using var layout = new CanvasTextLayout(ds, text, _fmtCenter, 1000f, 100f);
+        Rect bounds = layout.LayoutBounds;
+        float x = Math.Max(0f, (w - (float)bounds.Width) / 2f);
+        float y = Math.Max(0f, (h - (float)bounds.Height) / 2f);
+        ds.DrawText(text, new Rect(x, y, (float)bounds.Width + 12f, (float)bounds.Height + 12f), pal.TooltipBody, _fmtCenter);
+    }
+
+    // ==================== 悬停详情 ====================
+
+    private void FillHoverTip(int node)
+    {
+        var view = State.View;
+        if (view == null || node < 0 || node >= view.Count) return;
+        var n = view.Data.GetNode(node);
+        bool isDir = n.IsDir;
+        string name = view.Data.GetName(node);
+        string path = view.Data.GetPath(node);
+        if (isDir)
+        {
+            _tipKind.Text = "文件夹";
+            _tipExtra.Text = $"包含 {Fmt.Count(view.Files[node])} 个文件 · {Fmt.Count(n.DirCount)} 个子文件夹";
+        }
+        else
+        {
+            byte cat = FileCategories.Of(name);
+            int dot = name.LastIndexOf('.');
+            string ext = dot >= 0 && dot < name.Length - 1 ? name[(dot + 1)..].ToUpperInvariant() : "无扩展名";
+            _tipKind.Text = $"文件 · {FileCategories.DisplayName(cat)} · {ext}";
+            int parent = n.Parent;
+            string parentName = parent >= 0 && parent < view.Count ? view.Data.GetName(parent) : string.Empty;
+            _tipExtra.Text = $"位于 {parentName} · 实际分配 {Fmt.Count(view.Disk[node])} 字节";
+        }
+        _tipName.Text = name;
+        _tipPath.Text = path;
+        _tipDisk.Text = $"{Fmt.Human(view.Disk[node])}（{Fmt.Count(view.Disk[node])} B）";
+        _tipLogical.Text = $"{Fmt.Human(view.Size[node])}（{Fmt.Count(view.Size[node])} B）";
+        ulong viewTotal = view.Disk[State.ViewRoot];
+        ulong rootTotal = view.Disk[0];
+        _tipShare.Text = Fmt.Percent(view.Disk[node], viewTotal);
+        _tipShareRoot.Text = Fmt.Percent(view.Disk[node], rootTotal);
+        _tipShareBar.Value = viewTotal > 0 ? Math.Min(100.0, view.Disk[node] * 100.0 / viewTotal) : 0;
+    }
+
+    private void PlaceHoverTip()
+    {
+        if (HoverTip.Visibility != Visibility.Visible) return;
+        const double gap = 16;
+        const double edge = 6;
+        double cw = Canvas.ActualWidth;
+        double ch = Canvas.ActualHeight;
+        double tw = double.IsNaN(HoverTip.Width) ? 372 : HoverTip.Width;
+        double th = _hoverTipHeight > 0 ? _hoverTipHeight : HoverTip.ActualHeight;
+        double px = _hoverPos.X;
+        double py = _hoverPos.Y;
+        double minX = edge;
+        double minY = edge;
+        double maxX = Math.Max(minX, cw - tw - edge);
+        double maxY = Math.Max(minY, ch - th - edge);
+
+        ReadOnlySpan<(int dx, int dy)> dirs = new[] { (1, 1), (1, -1), (-1, 1), (-1, -1) };
+        double x = 0;
+        double y = 0;
+        bool placed = false;
+        for (int i = 0; i < dirs.Length; i++)
+        {
+            var d = dirs[i];
+            double cx = d.dx > 0 ? px + gap : px - gap - tw;
+            double cy = d.dy > 0 ? py + gap : py - gap - th;
+            if (cx >= minX && cx <= maxX && cy >= minY && cy <= maxY)
+            {
+                x = cx;
+                y = cy;
+                placed = true;
+                break;
+            }
+        }
+        if (!placed)
+        {
+            double bestScore = double.NegativeInfinity;
+            int best = 0;
+            for (int i = 0; i < dirs.Length; i++)
+            {
+                var d = dirs[i];
+                double availW = d.dx > 0 ? cw - px : px;
+                double availH = d.dy > 0 ? ch - py : py;
+                double score = Math.Max(0, availW) * Math.Max(0, availH);
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    best = i;
+                }
+            }
+            var bd = dirs[best];
+            x = bd.dx > 0 ? px + gap : px - gap - tw;
+            y = bd.dy > 0 ? py + gap : py - gap - th;
+            x = Math.Clamp(x, minX, maxX);
+            y = Math.Clamp(y, minY, maxY);
+        }
+        HoverTip.Margin = new Thickness(x, y, 0, 0);
+    }
+
+    private void HideHoverTip()
+    {
+        HoverTip.Visibility = Visibility.Collapsed;
+        _hoverTipNode = -1;
+        _hoverTipHeight = 0;
+    }
+
+    private void UpdateHoverTip()
+    {
+        if (_hoverBoxIndex < 0 || _hoverBoxIndex >= _layout.Boxes.Count || State.View == null)
+        {
+            HideHoverTip();
+            return;
+        }
+        int node = _layout.Boxes[_hoverBoxIndex].Node;
+        if (node < 0 || node >= State.View.Count)
+        {
+            HideHoverTip();
+            return;
+        }
+        FillHoverTip(node);
+        HoverTip.Visibility = Visibility.Visible;
+        if (_hoverTipNode != node || _hoverTipHeight <= 0)
+        {
+            _hoverTipNode = node;
+            HoverTip.UpdateLayout();
+            double th = HoverTip.ActualHeight;
+            if (th <= 0) th = HoverTip.DesiredSize.Height;
+            if (th > 0) _hoverTipHeight = th;
+        }
+        else if (HoverTip.ActualHeight > 0 && Math.Abs(HoverTip.ActualHeight - _hoverTipHeight) > 0.5)
+        {
+            _hoverTipHeight = HoverTip.ActualHeight;
+        }
+        PlaceHoverTip();
+    }
+
+    private void Canvas_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        var pt = e.GetCurrentPoint(Canvas).Position;
+        _hoverPos = pt;
+        _pointerInCanvas = true;
+        if (State.View == null || State.View.Count == 0) return;
+        int idx = _layout.HitTest((float)pt.X, (float)pt.Y);
+        if (idx != _hoverBoxIndex)
+        {
+            _hoverBoxIndex = idx;
+            UpdateHoverTip();
+            Canvas.Invalidate();
+        }
+        else if (idx >= 0 && HoverTip.Visibility == Visibility.Visible)
+        {
+            PlaceHoverTip();
+        }
+    }
+
+    private void Canvas_PointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        _pointerInCanvas = false;
+        if (_hoverBoxIndex != -1)
+        {
+            _hoverBoxIndex = -1;
+            HideHoverTip();
+            Canvas.Invalidate();
+        }
+    }
+
+    private void Canvas_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (State.View == null || State.View.Count == 0) return;
+        var cp = e.GetCurrentPoint(Canvas);
+        if (!cp.Properties.IsLeftButtonPressed) return;
+        int idx = _layout.HitTest((float)cp.Position.X, (float)cp.Position.Y);
+        SelectNode(idx >= 0 ? _layout.Boxes[idx].Node : -1);
+    }
+
+    private void Canvas_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (State.View == null || State.View.Count == 0) return;
+        var pt = e.GetPosition(Canvas);
+        int idx = _layout.HitTest((float)pt.X, (float)pt.Y);
+        if (idx < 0) return;
+        int node = _layout.Boxes[idx].Node;
+        if (State.View.Data.GetNode(node).IsDir)
+        {
+            NavigateTo(node, true);
+        }
+        else
+        {
+            SelectNode(node);
+            OpenSelectedInExplorer();
+        }
+    }
+
+    private void Canvas_RightTapped(object sender, RightTappedRoutedEventArgs e)
+    {
+        if (State.View == null || State.View.Count == 0) return;
+        var pt = e.GetPosition(Canvas);
+        int idx = _layout.HitTest((float)pt.X, (float)pt.Y);
+        if (idx < 0) return;
+        int node = _layout.Boxes[idx].Node;
+        SelectNode(node);
+        bool isDir = State.View.Data.GetNode(node).IsDir;
+        string shellPath = State.View.Data.GetPath(node);
+        ShellContextMenu.TryGetCursorPos(out int sx, out int sy);
+        var flyout = BuildNodeContextMenu(node, isDir, shellPath, sx, sy);
+        flyout.ShowAt(Canvas, new FlyoutShowOptions { Position = pt });
+    }
+
+    private void SelectNode(int node)
+    {
+        if (State.View == null || node < 0 || node >= State.View.Count)
+        {
+            State.SelectedNode = -1;
+            Canvas.Invalidate();
+            return;
+        }
+        State.SelectedNode = node;
+        Canvas.Invalidate();
+    }
+
+    // ==================== 右键菜单 / 文件操作 ====================
+
+    private Flyout BuildNodeContextMenu(int node, bool isDir, string shellPath, int screenX, int screenY)
+    {
+        var flyout = new Flyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
+        if (_host.RootResources.TryGetValue("NodeContextFlyoutPresenterStyle", out object styleObj) &&
+            styleObj is Style presenterStyle)
+            flyout.FlyoutPresenterStyle = presenterStyle;
+
+        var dividerStyle = (Style)_host.RootResources["CtxMenuDividerStyle"];
+        var transparent = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        var panel = new StackPanel();
+
+        var topRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = new Thickness(6, 4, 6, 4),
+        };
+        void AddQuick(string glyph, string label, string tip, Action action)
+        {
+            var content = new StackPanel { Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center };
+            content.Children.Add(new FontIcon { Glyph = glyph, FontSize = 16, HorizontalAlignment = HorizontalAlignment.Center });
+            content.Children.Add(new TextBlock { Text = label, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center });
+            var btn = new Button
+            {
+                Content = content,
+                Width = 54,
+                Height = 58,
+                Padding = new Thickness(2),
+                Background = transparent,
+                BorderThickness = new Thickness(0),
+                CornerRadius = new CornerRadius(4),
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center,
+            };
+            ToolTipService.SetToolTip(btn, tip);
+            btn.Click += (_, _) => { flyout.Hide(); action(); };
+            topRow.Children.Add(btn);
+        }
+        AddQuick("\uE8C6", "剪切", "剪切", () => CutNode(node));
+        AddQuick("\uE8C8", "复制", "复制", () => CopyNodeToClipboard(node));
+        if (isDir && FileClipboard.HasFiles())
+            AddQuick("\uE77F", "粘贴", "粘贴到此文件夹", () => PasteIntoNode(node));
+        AddQuick("\uE8AC", "重命名", "重命名", () => RenameNode(node));
+        AddQuick("\uE74D", "删除", "删除到回收站", () => DeleteNode(node));
+        panel.Children.Add(topRow);
+        panel.Children.Add(new Border { Style = dividerStyle });
+
+        void AddRow(string glyph, string label, Action action)
+        {
+            var row = new Grid { ColumnSpacing = 10, Padding = new Thickness(10, 0, 10, 0) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var icon = new FontIcon { Glyph = glyph, FontSize = 16, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(icon, 0);
+            row.Children.Add(icon);
+            var text = new TextBlock { Text = label, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(text, 1);
+            row.Children.Add(text);
+            var btn = new Button
+            {
+                Content = row,
+                Height = 36,
+                Margin = new Thickness(4, 0, 4, 0),
+                Padding = new Thickness(0),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Background = transparent,
+                BorderThickness = new Thickness(0),
+                CornerRadius = new CornerRadius(4),
+            };
+            btn.Click += (_, _) => { flyout.Hide(); action(); };
+            panel.Children.Add(btn);
+        }
+        if (isDir) AddRow("\uE8A3", "放大查看", () => NavigateTo(node, true));
+        AddRow("\uE838", isDir ? "在资源管理器中打开" : "在资源管理器中显示", () => OpenSelectedInExplorer());
+        AddRow("\uE8C8", "复制路径", () => CopyNodePath(node));
+        panel.Children.Add(new Border { Style = dividerStyle });
+        AddRow("\uE712", "显示更多选项", () => ShowShellContextMenu(shellPath, screenX, screenY));
+
+        flyout.Content = panel;
+        return flyout;
+    }
+
+    private void ShowShellContextMenu(string path, int screenX, int screenY)
+    {
+        IntPtr hwnd = WinRT.Interop.WindowNative.GetWindowHandle(_host);
+        _host.DispatcherQueue.TryEnqueue(async () =>
+        {
+            await Task.Delay(80);
+            try
+            {
+                bool ok = ShellContextMenu.Show(hwnd, path, screenX, screenY);
+                if (!ok)
+                    _host.ShowMessage("无法打开系统右键菜单", "该项目可能已被移动、删除或无法访问。", InfoBarSeverity.Warning);
+            }
+            catch (Exception ex)
+            {
+                _host.ShowMessage("无法打开系统右键菜单", ex.Message, InfoBarSeverity.Warning);
+            }
+        });
+    }
+
+    private void OpenSelectedInExplorer()
+    {
+        if (State.View == null || State.SelectedNode < 0 || State.SelectedNode >= State.View.Count) return;
+        string path = State.View.Data.GetPath(State.SelectedNode);
+        bool isDir = State.View.Data.GetNode(State.SelectedNode).IsDir;
+        try
+        {
+            var psi = new ProcessStartInfo { FileName = "explorer.exe", UseShellExecute = false };
+            psi.Arguments = isDir ? $"\"{path}\"" : $"/select,\"{path}\"";
+            Process.Start(psi);
+        }
+        catch (Exception ex)
+        {
+            _host.ShowMessage("无法打开资源管理器", ex.Message, InfoBarSeverity.Warning);
+        }
+    }
+
+    private void CopyNodePath(int node)
+    {
+        if (State.View == null || node < 0 || node >= State.View.Count) return;
+        try
+        {
+            var dp = new DataPackage();
+            dp.SetText(State.View.Data.GetPath(node));
+            Clipboard.SetContent(dp);
+            State.StatusRight = "已复制路径";
+            _host.NotifyPaneStatus(this);
+        }
+        catch
+        {
+            // clipboard busy: ignore
+        }
+    }
+
+    private void CutNode(int node)
+    {
+        if (State.View == null || node < 0 || node >= State.View.Count) return;
+        string path = State.View.Data.GetPath(node);
+        string name = State.View.Data.GetName(node);
+        try
+        {
+            FileClipboard.SetFiles(new[] { path }, move: true);
+            State.StatusRight = $"已剪切：{name}";
+            _host.NotifyPaneStatus(this);
+        }
+        catch (Exception ex)
+        {
+            _host.ShowMessage("无法剪切", ex.Message, InfoBarSeverity.Warning);
+        }
+    }
+
+    private void CopyNodeToClipboard(int node)
+    {
+        if (State.View == null || node < 0 || node >= State.View.Count) return;
+        string path = State.View.Data.GetPath(node);
+        string name = State.View.Data.GetName(node);
+        try
+        {
+            FileClipboard.SetFiles(new[] { path }, move: false);
+            State.StatusRight = $"已复制：{name}";
+            _host.NotifyPaneStatus(this);
+        }
+        catch (Exception ex)
+        {
+            _host.ShowMessage("无法复制", ex.Message, InfoBarSeverity.Warning);
+        }
+    }
+
+    private async void PasteIntoNode(int node)
+    {
+        if (State.View == null || node < 0 || node >= State.View.Count) return;
+        if (!State.View.Data.GetNode(node).IsDir) return;
+        string destDir = State.View.Data.GetPath(node);
+        if (!FileClipboard.TryGetFiles(out string[] sources, out bool move) || sources.Length == 0)
+        {
+            _host.ShowMessage("无法粘贴", "剪贴板中没有可粘贴的文件或文件夹。", InfoBarSeverity.Warning);
+            return;
+        }
+        State.LatestStatus = "正在粘贴...";
+        _host.NotifyPaneStatus(this);
+        try
+        {
+            PasteResult res = await Task.Run(() => FileOperations.Paste(sources, destDir, move));
+            if (move && res.Done > 0 && res.Errors.Count == 0)
+                FileClipboard.Clear();
+            if (res.Done == 0 && res.Errors.Count > 0)
+            {
+                _host.ShowMessage("粘贴失败", res.Errors[0], InfoBarSeverity.Error);
+                return;
+            }
+            string summary = $"{(move ? "移动" : "复制")}了 {res.Done} 个项目到 {destDir}";
+            if (res.Errors.Count > 0)
+                summary += $"；{res.Errors.Count} 个失败：{res.Errors[0]}";
+            var changed = new List<string>(res.Destinations);
+            if (move) changed.AddRange(sources);
+            RefreshAfterFileOperation("粘贴完成", summary, changed.ToArray(),
+                res.Errors.Count > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
+        }
+        catch (Exception ex)
+        {
+            _host.ShowMessage("粘贴失败", ex.Message, InfoBarSeverity.Error);
+        }
+    }
+
+    private async void RenameNode(int node)
+    {
+        if (State.View == null || node < 0 || node >= State.View.Count) return;
+        string path = State.View.Data.GetPath(node);
+        string oldName = State.View.Data.GetName(node);
+        bool isDir = State.View.Data.GetNode(node).IsDir;
+        string parent = Path.GetDirectoryName(path);
+        if (string.IsNullOrEmpty(parent)) return;
+
+        var box = new TextBox { Text = oldName, PlaceholderText = "输入新名称" };
+        var errorText = new TextBlock
+        {
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Visibility = Visibility.Collapsed,
+            Foreground = new SolidColorBrush(Color.FromArgb(255, 196, 43, 28)),
+        };
+        var panel = new StackPanel { Spacing = 8 };
+        panel.Children.Add(box);
+        panel.Children.Add(errorText);
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = _host.HostRoot.XamlRoot,
+            Title = "重命名",
+            Content = panel,
+            PrimaryButtonText = "确定",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        int selLen = isDir ? oldName.Length : Path.GetFileNameWithoutExtension(oldName).Length;
+        dialog.Opened += (_, _) =>
+        {
+            box.Focus(FocusState.Programmatic);
+            box.Select(0, Math.Max(0, Math.Min(selLen, box.Text.Length)));
+        };
+        string newName = null;
+        dialog.PrimaryButtonClick += (_, args) =>
+        {
+            string candidate = (box.Text ?? string.Empty).Trim();
+            if (!FileOperations.IsValidFileName(candidate))
+            {
+                args.Cancel = true;
+                errorText.Text = "名称无效：不能为空，且不能包含 \\ / : * ? \" < > | 等字符。";
+                errorText.Visibility = Visibility.Visible;
+                return;
+            }
+            if (string.Equals(candidate, oldName, StringComparison.Ordinal))
+            {
+                newName = null;
+                return;
+            }
+            string target = Path.Combine(parent, candidate);
+            if (!string.Equals(target, path, StringComparison.OrdinalIgnoreCase) &&
+                (File.Exists(target) || Directory.Exists(target)))
+            {
+                args.Cancel = true;
+                errorText.Text = "已存在同名文件或文件夹。";
+                errorText.Visibility = Visibility.Visible;
+                return;
+            }
+            newName = candidate;
+        };
+
+        ContentDialogResult result = await dialog.ShowAsync();
+        if (result != ContentDialogResult.Primary || newName == null) return;
+        try
+        {
+            string finalName = newName;
+            await Task.Run(() => FileOperations.Rename(path, finalName));
+            RefreshAfterFileOperation("重命名完成", $"已将“{oldName}”重命名为“{newName}”",
+                new[] { path, Path.Combine(parent, finalName) });
+        }
+        catch (Exception ex)
+        {
+            _host.ShowMessage("重命名失败", ex.Message, InfoBarSeverity.Error);
+        }
+    }
+
+    private async void DeleteNode(int node)
+    {
+        if (State.View == null || node < 0 || node >= State.View.Count) return;
+        string path = State.View.Data.GetPath(node);
+        string name = State.View.Data.GetName(node);
+        var dialog = new ContentDialog
+        {
+            XamlRoot = _host.HostRoot.XamlRoot,
+            Title = "删除",
+            Content = $"确定要将“{name}”移到回收站吗？",
+            PrimaryButtonText = "删除",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        ContentDialogResult result = await dialog.ShowAsync();
+        if (result != ContentDialogResult.Primary) return;
+        try
+        {
+            await Task.Run(() => FileOperations.DeleteToRecycleBin(path));
+            RefreshAfterFileOperation("已删除", $"已将“{name}”移到回收站", new[] { path });
+        }
+        catch (Exception ex)
+        {
+            _host.ShowMessage("删除失败", ex.Message, InfoBarSeverity.Error);
+        }
+    }
+
+    private void RefreshAfterFileOperation(string title, string message, string[] changedPaths = null,
+        InfoBarSeverity severity = InfoBarSeverity.Success)
+    {
+        if (State.Result != null && State.View != null && State.Watcher != null && !State.Scanning &&
+            changedPaths != null && changedPaths.Length > 0)
+        {
+            ApplyIncrementalChanges(changedPaths);
+            _host.ShowMessage(title, message, severity);
+            return;
+        }
+        string root = State.RootPath;
+        if (State.View != null && State.View.Count > 0)
+        {
+            if (State.ViewRoot > 0 && State.ViewRoot < State.View.Count)
+                State.PendingViewRootPath = State.View.Data.GetPath(State.ViewRoot);
+            if (State.SelectedNode >= 0 && State.SelectedNode < State.View.Count)
+                State.PendingSelectPath = State.View.Data.GetPath(State.SelectedNode);
+        }
+        if (!State.Scanning && !string.IsNullOrEmpty(root) && Directory.Exists(root))
+            StartScan(root);
+        _host.ShowMessage(title, message, severity);
+    }
+
+    // ==================== 释放 ====================
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        try
+        {
+            _filterTimer.Stop();
+            _resizeTimer.Stop();
+            _watchTimer.Stop();
+            _pollTimer?.Stop();
+            StopWatcher();
+            if (State.Session != null)
+            {
+                State.Session.Cancel();
+                State.Session.Dispose();
+                State.Session = null;
+            }
+            State.Live?.Dispose();
+            State.Live = null;
+            State.Result?.Dispose();
+            State.Result = null;
+            State.View = null;
+            Canvas.RemoveFromVisualTree();
+        }
+        catch
+        {
+            // shutting down
+        }
+    }
+}

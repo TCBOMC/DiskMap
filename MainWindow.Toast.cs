@@ -78,7 +78,7 @@ public sealed partial class MainWindow
         slot.Scrim.Background = new SolidColorBrush(Color.FromArgb(alpha, c.R, c.G, c.B));
     }
 
-    private static Brush TryThemeBrush(string key)
+    internal static Brush TryThemeBrush(string key)
     {
         try
         {
@@ -103,7 +103,7 @@ public sealed partial class MainWindow
         };
     }
 
-    private void ShowMessage(string title, string message, InfoBarSeverity severity)
+    internal void ShowMessage(string title, string message, InfoBarSeverity severity)
     {
         EnsureToastSlots();
         _messageTimer.Stop();
