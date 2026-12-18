@@ -2080,8 +2080,7 @@ internal sealed class PaneView
                 if (opNodes.Length > 0) { CopyNodesToClipboard(opNodes); return true; }
                 break;
             case VirtualKey.V when ctrl:
-                PasteIntoCurrentDirectory();
-                return true;
+                return PasteIntoCurrentDirectory();
             case VirtualKey.F2:
                 if (hasSel) { RenameNode(sel); return true; }
                 break;
@@ -2425,23 +2424,18 @@ internal sealed class PaneView
         }
     }
 
-    // 快捷键粘贴：仅选中单个文件夹时粘贴进该文件夹，否则粘贴到当前视图所在目录
-    private void PasteIntoCurrentDirectory()
+    // 快捷键粘贴：只有单选且选中的是文件夹时才粘贴进该文件夹；
+    // 单选文件、多选（无论文件夹还是文件）或无选中时什么也不做。
+    private bool PasteIntoCurrentDirectory()
     {
-        if (State.View == null || State.View.Count == 0) return;
+        if (State.View == null || State.View.Count == 0) return false;
+        if (State.SelectedNodes.Count > 1) return false;
         int[] eff = GetEffectiveSelectedNodes();
-        if (eff.Length == 1)
-        {
-            int sel = eff[0];
-            if (sel >= 0 && sel < State.View.Count && State.View.Data.GetNode(sel).IsDir)
-            {
-                PasteIntoNode(sel);
-                return;
-            }
-        }
-        int root = State.ViewRoot;
-        if (root < 0 || root >= State.View.Count) return;
-        PasteIntoDir(State.View.Data.GetPath(root));
+        if (eff.Length != 1) return false;
+        int sel = eff[0];
+        if (sel < 0 || sel >= State.View.Count || !State.View.Data.GetNode(sel).IsDir) return false;
+        PasteIntoNode(sel);
+        return true;
     }
 
     private void PasteIntoNode(int node)
