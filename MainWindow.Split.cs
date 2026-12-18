@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
 
 namespace DiskMap;
@@ -17,6 +19,29 @@ public sealed partial class MainWindow
         public FrameworkElement Visual;
         public PaneView Pane;
     }
+
+    // 分屏缝隙上的透明拖动条：位于两个面板之间的固定缝隙轨道中，负责光标与拖动事件
+    private sealed class SplitSeam : Grid
+    {
+        private static readonly InputCursor ColumnCursor =
+            InputSystemCursor.Create(InputSystemCursorShape.SizeWestEast);
+        private static readonly InputCursor RowCursor =
+            InputSystemCursor.Create(InputSystemCursorShape.SizeNorthSouth);
+
+        public SplitSeam(bool columnSplit)
+        {
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            ProtectedCursor = columnSplit ? ColumnCursor : RowCursor;
+            HorizontalAlignment = HorizontalAlignment.Stretch;
+            VerticalAlignment = VerticalAlignment.Stretch;
+        }
+    }
+
+    private SplitSeam _activeSeam;
+    private Grid _seamPanel;
+    private bool _seamColumnSplit;
+    private double _seamStartCoord;
+    private double _seamStartRatio;
 
     private bool _splitMode;
     private DispatcherTimer _splitTimer;
@@ -108,7 +133,7 @@ public sealed partial class MainWindow
             FrameworkElement sibling = null;
             foreach (var child in splitPanel.Children)
             {
-                if (!ReferenceEquals(child, visual) && child is FrameworkElement fe)
+                if (!ReferenceEquals(child, visual) && child is FrameworkElement fe && child is not SplitSeam)
                 {
                     sibling = fe;
                     break;
@@ -349,7 +374,9 @@ public sealed partial class MainWindow
         return ry < 0.5 ? SnapSide.Top : SnapSide.Bottom;
     }
 
-    private static void PlaceInSplit(Grid splitPanel, FrameworkElement existing, FrameworkElement added, SnapSide side)
+    // 布局改为显式三轨道：面板A | 缝隙轨道(固定 SplitPaneGap，放置透明拖动条) | 面板B
+    // 不再使用 ColumnSpacing/RowSpacing，缝隙轨道本身即分割线，拖动可改变两侧 Star 占比。
+    private void PlaceInSplit(Grid splitPanel, FrameworkElement existing, FrameworkElement added, SnapSide side)
     {
         // 清除从旧父容器继承的行列/跨行列设置，避免嵌套分屏时元素被放到不存在的行列里
         static void ResetGridPos(FrameworkElement fe)
@@ -362,40 +389,142 @@ public sealed partial class MainWindow
         ResetGridPos(existing);
         ResetGridPos(added);
 
-        splitPanel.ColumnSpacing = SplitPaneGap;
-        splitPanel.RowSpacing = SplitPaneGap;
-        if (side == SnapSide.Left || side == SnapSide.Right)
+        splitPanel.ColumnSpacing = 0;
+        splitPanel.RowSpacing = 0;
+        bool columnSplit = side == SnapSide.Left || side == SnapSide.Right;
+        if (columnSplit)
         {
             splitPanel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            splitPanel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(SplitPaneGap) });
             splitPanel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             if (side == SnapSide.Left)
             {
                 Grid.SetColumn(added, 0);
-                Grid.SetColumn(existing, 1);
+                Grid.SetColumn(existing, 2);
             }
             else
             {
                 Grid.SetColumn(existing, 0);
-                Grid.SetColumn(added, 1);
+                Grid.SetColumn(added, 2);
             }
+            var seam = new SplitSeam(true);
+            Grid.SetColumn(seam, 1);
+            Grid.SetRow(seam, 0);
+            splitPanel.Children.Add(existing);
+            splitPanel.Children.Add(added);
+            splitPanel.Children.Add(seam);
+            AttachSeamHandlers(seam, splitPanel, true);
         }
         else
         {
             splitPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            splitPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(SplitPaneGap) });
             splitPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             if (side == SnapSide.Top)
             {
                 Grid.SetRow(added, 0);
-                Grid.SetRow(existing, 1);
+                Grid.SetRow(existing, 2);
             }
             else
             {
                 Grid.SetRow(existing, 0);
-                Grid.SetRow(added, 1);
+                Grid.SetRow(added, 2);
             }
+            var seam = new SplitSeam(false);
+            Grid.SetRow(seam, 1);
+            Grid.SetColumn(seam, 0);
+            splitPanel.Children.Add(existing);
+            splitPanel.Children.Add(added);
+            splitPanel.Children.Add(seam);
+            AttachSeamHandlers(seam, splitPanel, false);
         }
-        splitPanel.Children.Add(existing);
-        splitPanel.Children.Add(added);
+    }
+
+    private void AttachSeamHandlers(SplitSeam seam, Grid splitPanel, bool columnSplit)
+    {
+        seam.PointerPressed += (_, e) => Seam_PointerPressed(seam, splitPanel, columnSplit, e);
+        seam.PointerMoved += (_, e) => Seam_PointerMoved(seam, splitPanel, columnSplit, e);
+        seam.PointerReleased += (_, e) => Seam_PointerReleased(seam, e);
+        seam.PointerCanceled += (_, e) => Seam_PointerCanceled(seam, e);
+        seam.PointerCaptureLost += (_, e) => Seam_PointerCaptureLost(seam, e);
+    }
+
+    private void Seam_PointerPressed(SplitSeam seam, Grid splitPanel, bool columnSplit, PointerRoutedEventArgs e)
+    {
+        if (_splitMode || _activeSeam != null) return;
+        var pt = e.GetCurrentPoint(splitPanel);
+        if (!pt.Properties.IsLeftButtonPressed) return;
+        if (columnSplit)
+        {
+            if (splitPanel.ColumnDefinitions.Count < 3) return;
+        }
+        else if (splitPanel.RowDefinitions.Count < 3) return;
+
+        double first = columnSplit ? splitPanel.ColumnDefinitions[0].Width.Value : splitPanel.RowDefinitions[0].Height.Value;
+        double second = columnSplit ? splitPanel.ColumnDefinitions[2].Width.Value : splitPanel.RowDefinitions[2].Height.Value;
+        if (first <= 0 || second <= 0) return;
+        if (!seam.CapturePointer(e.Pointer)) return;
+
+        _activeSeam = seam;
+        _seamPanel = splitPanel;
+        _seamColumnSplit = columnSplit;
+        _seamStartCoord = columnSplit ? pt.Position.X : pt.Position.Y;
+        _seamStartRatio = first / (first + second);
+        e.Handled = true;
+    }
+
+    private void Seam_PointerMoved(SplitSeam seam, Grid splitPanel, bool columnSplit, PointerRoutedEventArgs e)
+    {
+        if (!ReferenceEquals(_activeSeam, seam) || !ReferenceEquals(_seamPanel, splitPanel)) return;
+        double total = columnSplit ? splitPanel.ActualWidth : splitPanel.ActualHeight;
+        double available = total - SplitPaneGap;
+        if (available <= 1) return;
+        var pt = e.GetCurrentPoint(splitPanel);
+        double coord = columnSplit ? pt.Position.X : pt.Position.Y;
+        double first = _seamStartRatio * available + (coord - _seamStartCoord);
+        double minSide = Math.Min(80.0, available * 0.25);
+        first = Math.Clamp(first, minSide, available - minSide);
+        double ratio = first / available;
+        if (columnSplit)
+        {
+            splitPanel.ColumnDefinitions[0].Width = new GridLength(ratio, GridUnitType.Star);
+            splitPanel.ColumnDefinitions[2].Width = new GridLength(1 - ratio, GridUnitType.Star);
+        }
+        else
+        {
+            splitPanel.RowDefinitions[0].Height = new GridLength(ratio, GridUnitType.Star);
+            splitPanel.RowDefinitions[2].Height = new GridLength(1 - ratio, GridUnitType.Star);
+        }
+        e.Handled = true;
+    }
+
+    private void Seam_PointerReleased(SplitSeam seam, PointerRoutedEventArgs e)
+    {
+        if (!ReferenceEquals(_activeSeam, seam)) return;
+        seam.ReleasePointerCapture(e.Pointer);
+        EndSeamDrag();
+        e.Handled = true;
+    }
+
+    private void Seam_PointerCanceled(SplitSeam seam, PointerRoutedEventArgs e)
+    {
+        if (!ReferenceEquals(_activeSeam, seam)) return;
+        seam.ReleasePointerCapture(e.Pointer);
+        EndSeamDrag();
+    }
+
+    private void Seam_PointerCaptureLost(SplitSeam seam, PointerRoutedEventArgs e)
+    {
+        if (ReferenceEquals(_activeSeam, seam)) EndSeamDrag();
+    }
+
+    private void EndSeamDrag()
+    {
+        _activeSeam = null;
+        _seamPanel = null;
+        _seamColumnSplit = false;
+        _seamStartCoord = 0;
+        _seamStartRatio = 0;
     }
 
     // 悬停时真实执行布局变化：原面板让出半边并重新布局，新侧放入一个完整面板（工具栏 + 加号页）
