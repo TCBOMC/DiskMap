@@ -27,23 +27,27 @@ public sealed partial class MainWindow : Window
     private readonly DispatcherTimer _filterTimer;
     private readonly DispatcherTimer _resizeTimer;
     private readonly TreemapLayout _layout = new();
-    private ScanSession _session;
-    private ScanResult _result;
-    private LiveScanData _live;
-    private ScanView _view;
-    private FilterSpec _filter = FilterSpec.Empty;
-    private Stopwatch _wallWatch;
-    private double _wallMs;
-    private bool _scanning;
-    private int _viewRoot;
-    private readonly List<int> _navBack = new();
     private readonly List<int> _crumbNodes = new();
-    private int _selectedNode = -1;
     private bool _pointerInCanvas;
     private uint _scanThreads;
     private int _refreshFps;
     private bool _initialized;
     private bool _syncingDrive;
+    private readonly List<Button> _driveQuickButtons = new();
+    private double _driveQuickAvail = -1;
+
+    // Active-tab state lives on ScanTab; these forward so all existing UI code keeps working.
+    private ScanSession _session { get => T.Session; set => T.Session = value; }
+    private ScanResult _result { get => T.Result; set => T.Result = value; }
+    private LiveScanData _live { get => T.Live; set => T.Live = value; }
+    private ScanView _view { get => T.View; set => T.View = value; }
+    private FilterSpec _filter { get => T.Filter; set => T.Filter = value; }
+    private Stopwatch _wallWatch { get => T.Watch; set => T.Watch = value; }
+    private double _wallMs { get => T.WallMs; set => T.WallMs = value; }
+    private bool _scanning { get => T.Scanning; set => T.Scanning = value; }
+    private int _viewRoot { get => T.ViewRoot; set => T.ViewRoot = value; }
+    private List<int> _navBack => T.NavBack;
+    private int _selectedNode { get => T.SelectedNode; set => T.SelectedNode = value; }
 
     public MainWindow()
     {
@@ -72,8 +76,12 @@ public sealed partial class MainWindow : Window
         _resizeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(70) };
         _resizeTimer.Tick += ResizeTimer_Tick;
 
-        PathBox.Text = string.IsNullOrWhiteSpace(_settings.LastPath) ? DefaultPath() : _settings.LastPath;
+        string initialPath = string.IsNullOrWhiteSpace(_settings.LastPath) ? DefaultPath() : _settings.LastPath;
+        _switchingTab = true;
+        PathBox.Text = initialPath;
         FilterBox.Text = _settings.LastFilter ?? string.Empty;
+        _switchingTab = false;
+        InitializeTabs(initialPath, _settings.LastFilter ?? string.Empty);
         StatusRight.Text = ThreadStatusText();
     }
 
@@ -106,7 +114,6 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            if (Directory.Exists("D:\\")) return "D:\\";
             foreach (var d in DriveInfo.GetDrives())
             {
                 if (d.DriveType == DriveType.Fixed && d.IsReady) return d.Name;
@@ -120,6 +127,7 @@ public sealed partial class MainWindow : Window
 
     private void SetupDrives()
     {
+        var found = new List<DriveInfo>();
         try
         {
             foreach (var d in DriveInfo.GetDrives())
@@ -127,8 +135,8 @@ public sealed partial class MainWindow : Window
                 try
                 {
                     if (!d.IsReady) continue;
-                    if (d.DriveType != DriveType.Fixed && d.DriveType != DriveType.Removable) continue;
-                    _drives.Add(d);
+                    if (string.IsNullOrEmpty(d.Name)) continue;
+                    found.Add(d);
                 }
                 catch
                 {
@@ -139,6 +147,9 @@ public sealed partial class MainWindow : Window
         catch
         {
         }
+        found.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
+        _drives.Clear();
+        _drives.AddRange(found);
         var names = new List<string>();
         foreach (var d in _drives)
         {
@@ -154,28 +165,66 @@ public sealed partial class MainWindow : Window
         }
         DriveCombo.ItemsSource = names;
 
-        DriveQuickPanel.Children.Clear();
-        int shown = 0;
+        _driveQuickButtons.Clear();
         foreach (var d in _drives)
         {
+            string label = d.Name.TrimEnd('\\');
+            string content;
             try
             {
-                if (d.DriveType != DriveType.Fixed || shown >= 4) continue;
                 ulong free = (ulong)Math.Max(0L, d.AvailableFreeSpace);
                 ulong total = (ulong)Math.Max(0L, d.TotalSize);
-                var btn = new Button
-                {
-                    Content = $"{d.Name.TrimEnd('\\')}  ·  {Fmt.Human(total - free)} / {Fmt.Human(total)}",
-                    Tag = d.Name,
-                };
-                btn.Click += QuickDrive_Click;
-                DriveQuickPanel.Children.Add(btn);
-                shown++;
+                content = total > 0
+                    ? $"{label}  ·  {Fmt.Human(total - free)} / {Fmt.Human(total)}"
+                    : $"{label}  ·  空闲 {Fmt.Human(free)}";
             }
             catch
             {
-                // skip drive
+                content = label;
             }
+            var btn = new Button
+            {
+                Content = content,
+                Tag = d.Name,
+                MinWidth = 0,
+            };
+            btn.Click += QuickDrive_Click;
+            _driveQuickButtons.Add(btn);
+        }
+        LayoutDriveQuickPanel(true);
+    }
+
+    private void LayoutDriveQuickPanel(bool force = false)
+    {
+        if (DriveQuickPanel == null) return;
+        double avail = RootGrid.ActualWidth > 200 ? RootGrid.ActualWidth - 80 : 1200;
+        if (!force && Math.Abs(avail - _driveQuickAvail) < 1.0) return;
+        _driveQuickAvail = avail;
+        foreach (var child in DriveQuickPanel.Children)
+        {
+            if (child is Panel p) p.Children.Clear();
+        }
+        DriveQuickPanel.Children.Clear();
+        const double gap = 8;
+        StackPanel row = null;
+        double used = 0;
+        foreach (var b in _driveQuickButtons)
+        {
+            b.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            double w = b.DesiredSize.Width;
+            if (row == null || (used > 0 && used + gap + w > avail))
+            {
+                row = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = gap,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                };
+                DriveQuickPanel.Children.Add(row);
+                used = 0;
+            }
+            row.Children.Add(b);
+            used += (used > 0 ? gap : 0) + w;
         }
     }
 
@@ -193,6 +242,7 @@ public sealed partial class MainWindow : Window
     {
         if (_initialized) return;
         _initialized = true;
+        LayoutDriveQuickPanel(true);
         SyncDriveComboWithPath();
         if (!string.IsNullOrWhiteSpace(App.StartupPath))
         {
@@ -353,6 +403,7 @@ public sealed partial class MainWindow : Window
 
     private void FilterBox_TextChanged(object sender, TextChangedEventArgs e)
     {
+        if (_switchingTab) return;
         if (_view == null || _scanning) return;
         _filterTimer.Stop();
         _filterTimer.Start();
@@ -376,8 +427,10 @@ public sealed partial class MainWindow : Window
     private void ApplyFilterNow()
     {
         _filterTimer.Stop();
+        if (_switchingTab) return;
         if (_view == null || _scanning || _view.Count == 0) return;
-        var spec = FilterSpec.Parse(FilterBox.Text ?? string.Empty);
+        T.FilterText = FilterBox.Text ?? string.Empty;
+        var spec = FilterSpec.Parse(T.FilterText);
         if (spec.Expression == _filter.Expression) return;
         _filter = spec;
         _view.ApplyFilter(_filter);
@@ -403,7 +456,6 @@ public sealed partial class MainWindow : Window
         if (_pollTimer != null)
         {
             _pollTimer.Stop();
-            _pollTimer = null;
         }
     }
 
@@ -424,7 +476,6 @@ public sealed partial class MainWindow : Window
         HideMessage();
         _filterTimer.Stop();
         _resizeTimer.Stop();
-        StopPolling();
         if (_session != null)
         {
             _session.Dispose();
@@ -434,6 +485,9 @@ public sealed partial class MainWindow : Window
 
         PathBox.Text = root;
         SyncDriveComboWithPath();
+        T.PathInput = root;
+        T.RootPath = root;
+        T.FilterText = FilterBox.Text ?? string.Empty;
         _settings.LastPath = root;
         _settings.Save();
 
@@ -460,12 +514,12 @@ public sealed partial class MainWindow : Window
         _selectedNode = -1;
         _hoverBoxIndex = -1;
         _pointerInCanvas = false;
-        PathBar.ItemsSource = null;
+        PathBar.ItemsSource = Array.Empty<string>();
         HideHoverTip();
         SetScanningUi(true, root);
-        _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1000.0 / _refreshFps) };
-        _pollTimer.Tick += PollTimer_Tick;
-        _pollTimer.Start();
+        T.LatestStatus = $"正在扫描 {root} ...";
+        RefreshTabHeader(T);
+        EnsurePollTimer();
     }
 
     private void DisposeScanData()
@@ -489,39 +543,13 @@ public sealed partial class MainWindow : Window
         _hoverBoxIndex = -1;
         _pointerInCanvas = false;
         _filter = FilterSpec.Empty;
-        PathBar.ItemsSource = null;
+        PathBar.ItemsSource = Array.Empty<string>();
         HideHoverTip();
     }
 
     private void AbortScanState(string status)
     {
-        if (_session != null)
-        {
-            _session.Dispose();
-            _session = null;
-        }
-        if (_live != null)
-        {
-            _live.Dispose();
-            _live = null;
-        }
-        _view = null;
-        _result = null;
-        _layout.Boxes.Clear();
-        _viewRoot = 0;
-        _navBack.Clear();
-        _crumbNodes.Clear();
-        _selectedNode = -1;
-        _hoverBoxIndex = -1;
-        _pointerInCanvas = false;
-        PathBar.ItemsSource = null;
-        HideHoverTip();
-        _scanning = false;
-        SetScanningUi(false, null);
-        EmptyState.Visibility = Visibility.Visible;
-        StatusText.Text = status;
-        StatusRight.Text = ThreadStatusText();
-        TreemapCanvas.Invalidate();
+        AbortTab(T, status);
     }
 
     private void SetScanningUi(bool scanning, string root)
@@ -547,125 +575,6 @@ public sealed partial class MainWindow : Window
         {
             EmptyState.Visibility = _view == null ? Visibility.Visible : Visibility.Collapsed;
         }
-    }
-
-    private void PollTimer_Tick(object sender, object e)
-    {
-        try
-        {
-            PollTimerTickCore();
-        }
-        catch (Exception ex)
-        {
-            StopPolling();
-            CrashLog.Write("PollTimer_Tick", ex);
-            AbortScanState("扫描失败");
-            ShowMessage("扫描后处理失败", ex.Message, InfoBarSeverity.Error);
-        }
-    }
-
-    private void PollTimerTickCore()
-    {
-        if (_session == null)
-        {
-            StopPolling();
-            return;
-        }
-        string currentRoot = _session.Root;
-        DmProgress p;
-        try
-        {
-            p = _session.Poll();
-        }
-        catch
-        {
-            StopPolling();
-            AbortScanState("就绪");
-            return;
-        }
-        if (p.State == DmNative.StateRunning)
-        {
-            if (_live != null && _view != null && _session.RefreshLive(_live) && _live.Count > _view.Count)
-            {
-                _view.SyncLive();
-                if (_view.Count > 0)
-                {
-                    if (_viewRoot >= _view.Count || _view.Excluded[_viewRoot] != 0)
-                    {
-                        _viewRoot = 0;
-                        _navBack.Clear();
-                    }
-                    if (_selectedNode >= _view.Count || (_selectedNode >= 0 && _view.Excluded[_selectedNode] != 0))
-                    {
-                        _selectedNode = -1;
-                    }
-                    RebuildLayout();
-                    UpdateBreadcrumb();
-                    UpdateNavButtons();
-                    UpdateStatusRightView();
-                }
-            }
-            StatusText.Text = $"正在扫描 {currentRoot} · 文件夹 {Fmt.Count(p.Dirs)} · 文件 {Fmt.Count(p.Files)} · 占用 {Fmt.Human(p.Disk)} · {p.ElapsedMs / 1000.0:0.0} 秒";
-            return;
-        }
-        StopPolling();
-        _wallWatch?.Stop();
-        if (p.State == DmNative.StateCancelled)
-        {
-            AbortScanState("已取消扫描");
-            return;
-        }
-        if (p.State == DmNative.StateError)
-        {
-            AbortScanState("就绪");
-            ShowMessage("扫描失败", p.ErrorCode == 1 ? "路径无效或不是文件夹：" + currentRoot : "扫描线程启动失败。", InfoBarSeverity.Error);
-            return;
-        }
-
-        string keepRootPath = _view != null && _view.Count > 0 && _viewRoot >= 0 && _viewRoot < _view.Count ? _view.Data.GetPath(_viewRoot) : null;
-        bool hadSelection = _view != null && _selectedNode >= 0 && _selectedNode < _view.Count;
-        string keepSelPath = hadSelection ? _view.Data.GetPath(_selectedNode) : null;
-
-        ScanResult result = _session.TakeResult();
-        _session.Dispose();
-        _session = null;
-        if (result == null)
-        {
-            AbortScanState("扫描失败");
-            ShowMessage("扫描失败", "无法读取扫描结果。", InfoBarSeverity.Error);
-            return;
-        }
-        if (_live != null)
-        {
-            _live.Dispose();
-            _live = null;
-        }
-        _result = result;
-        _wallMs = _wallWatch != null ? _wallWatch.Elapsed.TotalMilliseconds : 0;
-        _scanning = false;
-        _view = new ScanView(result);
-        _filter = FilterSpec.Parse(FilterBox.Text ?? string.Empty);
-        if (!_filter.IsEmpty) _view.ApplyFilter(_filter);
-        _viewRoot = 0;
-        if (!string.IsNullOrEmpty(keepRootPath))
-        {
-            int mapped = result.FindNodeByPath(keepRootPath);
-            if (mapped > 0 && mapped < _view.Count && (_filter.IsEmpty || _view.Excluded[mapped] == 0)) _viewRoot = mapped;
-        }
-        _selectedNode = -1;
-        if (hadSelection && !string.IsNullOrEmpty(keepSelPath))
-        {
-            int m = result.FindNodeByPath(keepSelPath);
-            if (m >= 0 && m < _view.Count && (_filter.IsEmpty || _view.Excluded[m] == 0)) _selectedNode = m;
-        }
-        _navBack.Clear();
-        SetScanningUi(false, null);
-        RebuildLayout();
-        UpdateBreadcrumb();
-        UpdateNavButtons();
-        UpdateStatusAfterScan();
-        _settings.LastFilter = FilterBox.Text ?? string.Empty;
-        _settings.Save();
     }
 
     private void RebuildLayout()
@@ -702,6 +611,7 @@ public sealed partial class MainWindow : Window
 
     private void TreemapCanvas_SizeChanged(object sender, SizeChangedEventArgs e)
     {
+        LayoutDriveQuickPanel();
         if (_view == null) return;
         _resizeTimer.Stop();
         _resizeTimer.Start();
@@ -777,7 +687,7 @@ public sealed partial class MainWindow : Window
     {
         if (_view == null || _view.Count == 0 || _viewRoot < 0 || _viewRoot >= _view.Count)
         {
-            PathBar.ItemsSource = null;
+            PathBar.ItemsSource = Array.Empty<string>();
             _crumbNodes.Clear();
             return;
         }
@@ -827,8 +737,8 @@ public sealed partial class MainWindow : Window
     private void UpdateStatusAfterScan()
     {
         if (_result == null || _view == null) return;
-        string text = $"{Fmt.Count(_result.Info.TotalDirs)} 个文件夹 · {Fmt.Count(_result.Info.TotalFiles)} 个文件 · 占用 {Fmt.Human(_view.TotalDisk)} · 逻辑 {Fmt.Human(_view.TotalSize)} · 耗时 {_wallMs / 1000.0:0.00} 秒";
-        if (_view.IsFiltered) text += $" · 已过滤：{_filter.Expression}（匹配文件 {Fmt.Count(_view.TotalFiles)} 个）";
+        string text = ComputeStatusAfterScan(T);
+        T.LatestStatus = text;
         StatusText.Text = text;
         UpdateStatusRightView();
     }
@@ -998,22 +908,11 @@ public sealed partial class MainWindow : Window
             _filterTimer.Stop();
             _resizeTimer.Stop();
             StopPolling();
-            if (_session != null)
+            for (int i = 0; i < _tabs.Count; i++)
             {
-                _session.Cancel();
-                _session.Dispose();
-                _session = null;
+                DisposeTabState(_tabs[i]);
             }
-            if (_live != null)
-            {
-                _live.Dispose();
-                _live = null;
-            }
-            if (_result != null)
-            {
-                _result.Dispose();
-                _result = null;
-            }
+            _tabs.Clear();
             _view = null;
             _settings.Save();
             TreemapCanvas.RemoveFromVisualTree();

@@ -1,0 +1,485 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using DiskMap.Services;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+
+namespace DiskMap;
+
+public sealed partial class MainWindow
+{
+    /// <summary>Per-tab scan/view state. The active tab is mirrored by MainWindow's forwarding properties.</summary>
+    private sealed class ScanTab
+    {
+        public string PathInput = "";
+        public string RootPath = "";
+        public string FilterText = "";
+        public ScanSession Session;
+        public ScanResult Result;
+        public LiveScanData Live;
+        public ScanView View;
+        public FilterSpec Filter = FilterSpec.Empty;
+        public Stopwatch Watch;
+        public double WallMs;
+        public bool Scanning;
+        public int ViewRoot;
+        public readonly List<int> NavBack = new();
+        public int SelectedNode = -1;
+        public string LatestStatus = "就绪";
+        public TabViewItem Item;
+    }
+
+    private readonly List<ScanTab> _tabs = new();
+    private ScanTab _active = new();
+    private bool _switchingTab;
+
+    private ScanTab T => _active;
+
+    private static string TabDisplayTitle(ScanTab tab)
+    {
+        string src = !string.IsNullOrEmpty(tab.RootPath) ? tab.RootPath : tab.PathInput;
+        if (string.IsNullOrWhiteSpace(src)) return "新标签页";
+        try
+        {
+            string trimmed = src.Trim().Trim('"').TrimEnd('\\');
+            if (trimmed.Length == 2 && trimmed[1] == ':') return trimmed;
+            string name = System.IO.Path.GetFileName(trimmed);
+            if (!string.IsNullOrEmpty(name)) return name;
+            return trimmed;
+        }
+        catch
+        {
+            return src;
+        }
+    }
+
+    private void RefreshTabHeader(ScanTab tab)
+    {
+        if (tab?.Item == null) return;
+        string title = TabDisplayTitle(tab);
+        if (tab.Scanning) title += " · 扫描中";
+        tab.Item.Header = title;
+        string tip = !string.IsNullOrEmpty(tab.RootPath) ? tab.RootPath
+            : !string.IsNullOrEmpty(tab.PathInput) ? tab.PathInput : "新标签页";
+        ToolTipService.SetToolTip(tab.Item, tip);
+    }
+
+    private ScanTab CreateTabCore(string pathInput, string filterText)
+    {
+        var tab = new ScanTab
+        {
+            PathInput = pathInput ?? string.Empty,
+            FilterText = filterText ?? string.Empty,
+        };
+        var item = new TabViewItem
+        {
+            IsClosable = true,
+            IconSource = new FontIconSource { Glyph = "\uE8B7" },
+        };
+        tab.Item = item;
+        RefreshTabHeader(tab);
+        return tab;
+    }
+
+    private void InitializeTabs(string initialPath, string initialFilter)
+    {
+        var tab = CreateTabCore(initialPath, initialFilter);
+        _tabs.Add(tab);
+        _switchingTab = true;
+        Tabs.TabItems.Add(tab.Item);
+        Tabs.SelectedItem = tab.Item;
+        _active = tab;
+        _switchingTab = false;
+        LoadTabIntoUi(tab);
+    }
+
+    private void SaveActiveEdits()
+    {
+        if (_active == null) return;
+        _active.PathInput = PathBox.Text ?? string.Empty;
+        _active.FilterText = FilterBox.Text ?? string.Empty;
+    }
+
+    private void Tabs_AddTabButtonClick(TabView sender, object args)
+    {
+        var tab = CreateTabCore(string.Empty, string.Empty);
+        _tabs.Add(tab);
+        Tabs.TabItems.Add(tab.Item);
+        Tabs.SelectedItem = tab.Item;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (ReferenceEquals(_active, tab))
+            {
+                PathBox.Focus(FocusState.Programmatic);
+            }
+        });
+    }
+
+    private void Tabs_TabCloseRequested(TabView sender, TabViewTabCloseRequestedEventArgs args)
+    {
+        if (args?.Item is TabViewItem item) CloseTab(item);
+    }
+
+    private void CloseTab(TabViewItem item)
+    {
+        var tab = _tabs.Find(t => ReferenceEquals(t.Item, item));
+        if (tab == null) return;
+        if (_tabs.Count <= 1)
+        {
+            Close();
+            return;
+        }
+        if (ReferenceEquals(tab, _active)) SaveActiveEdits();
+        int idx = _tabs.IndexOf(tab);
+        bool wasActive = ReferenceEquals(tab, _active);
+        _tabs.RemoveAt(idx);
+        _switchingTab = true;
+        Tabs.TabItems.Remove(item);
+        if (wasActive)
+        {
+            var next = _tabs[Math.Min(idx, _tabs.Count - 1)];
+            _active = next;
+            Tabs.SelectedItem = next.Item;
+            _switchingTab = false;
+            LoadTabIntoUi(next);
+        }
+        else
+        {
+            _switchingTab = false;
+        }
+        DisposeTabState(tab);
+    }
+
+    private void Tabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_switchingTab) return;
+        if (Tabs.SelectedItem is not TabViewItem item) return;
+        var tab = _tabs.Find(t => ReferenceEquals(t.Item, item));
+        if (tab == null || ReferenceEquals(tab, _active)) return;
+        SaveActiveEdits();
+        _active = tab;
+        LoadTabIntoUi(tab);
+    }
+
+    private void LoadTabIntoUi(ScanTab tab)
+    {
+        _hoverBoxIndex = -1;
+        _pointerInCanvas = false;
+        _selectedNode = -1;
+        HideHoverTip();
+        _filterTimer.Stop();
+        _resizeTimer.Stop();
+        _switchingTab = true;
+        PathBox.Text = tab.PathInput ?? string.Empty;
+        FilterBox.Text = tab.FilterText ?? string.Empty;
+        _switchingTab = false;
+        SyncDriveComboWithPath();
+
+        if (tab.View != null)
+        {
+            EmptyState.Visibility = Visibility.Collapsed;
+            SetScanningUi(tab.Scanning, tab.RootPath);
+            RebuildLayout();
+            UpdateBreadcrumb();
+            UpdateNavButtons();
+            if (tab.Scanning)
+            {
+                StatusText.Text = string.IsNullOrEmpty(tab.LatestStatus)
+                    ? $"正在扫描 {tab.RootPath} ..."
+                    : tab.LatestStatus;
+                StatusRight.Text = ThreadStatusText();
+            }
+            else if (tab.Result != null)
+            {
+                StatusText.Text = ComputeStatusAfterScan(tab);
+                UpdateStatusRightView();
+            }
+            else
+            {
+                StatusText.Text = string.IsNullOrEmpty(tab.LatestStatus) ? "就绪" : tab.LatestStatus;
+                UpdateStatusRightView();
+            }
+        }
+        else
+        {
+            CancelButton.Visibility = Visibility.Collapsed;
+            CancelButton.IsEnabled = true;
+            ScanButton.IsEnabled = true;
+            DriveCombo.IsEnabled = true;
+            PathBox.IsEnabled = true;
+            BrowseButton.IsEnabled = true;
+            FilterBox.IsEnabled = true;
+            EmptyState.Visibility = Visibility.Visible;
+            PathBar.ItemsSource = Array.Empty<string>();
+            _crumbNodes.Clear();
+            _layout.Boxes.Clear();
+            BackButton.IsEnabled = false;
+            UpButton.IsEnabled = false;
+            HomeButton.IsEnabled = false;
+            StatusText.Text = string.IsNullOrEmpty(tab.LatestStatus) ? "就绪" : tab.LatestStatus;
+            StatusRight.Text = ThreadStatusText();
+            TreemapCanvas.Invalidate();
+        }
+    }
+
+    private void DisposeTabState(ScanTab tab)
+    {
+        if (tab == null) return;
+        try
+        {
+            if (tab.Session != null)
+            {
+                tab.Session.Cancel();
+                tab.Session.Dispose();
+                tab.Session = null;
+            }
+            if (tab.Live != null)
+            {
+                tab.Live.Dispose();
+                tab.Live = null;
+            }
+            if (tab.Result != null)
+            {
+                tab.Result.Dispose();
+                tab.Result = null;
+            }
+            tab.View = null;
+            tab.Watch = null;
+            tab.Scanning = false;
+            tab.NavBack.Clear();
+        }
+        catch
+        {
+            // closing
+        }
+    }
+
+    private string ComputeStatusAfterScan(ScanTab tab)
+    {
+        if (tab.Result == null || tab.View == null) return string.IsNullOrEmpty(tab.LatestStatus) ? "就绪" : tab.LatestStatus;
+        string text = $"{Fmt.Count(tab.Result.Info.TotalDirs)} 个文件夹 · {Fmt.Count(tab.Result.Info.TotalFiles)} 个文件 · 占用 {Fmt.Human(tab.View.TotalDisk)} · 逻辑 {Fmt.Human(tab.View.TotalSize)} · 耗时 {tab.WallMs / 1000.0:0.00} 秒";
+        if (tab.View.IsFiltered) text += $" · 已过滤：{tab.Filter.Expression}（匹配文件 {Fmt.Count(tab.View.TotalFiles)} 个）";
+        return text;
+    }
+
+    private void AbortTab(ScanTab tab, string status)
+    {
+        if (tab == null) return;
+        if (tab.Result != null)
+        {
+            try { tab.Result.Dispose(); } catch { }
+            tab.Result = null;
+        }
+        if (tab.Session != null)
+        {
+            try { tab.Session.Dispose(); } catch { }
+            tab.Session = null;
+        }
+        if (tab.Live != null)
+        {
+            try { tab.Live.Dispose(); } catch { }
+            tab.Live = null;
+        }
+        tab.View = null;
+        tab.Watch = null;
+        tab.ViewRoot = 0;
+        tab.NavBack.Clear();
+        tab.SelectedNode = -1;
+        tab.Filter = FilterSpec.Empty;
+        tab.WallMs = 0;
+        tab.Scanning = false;
+        tab.LatestStatus = status;
+        RefreshTabHeader(tab);
+
+        if (ReferenceEquals(tab, _active))
+        {
+            _layout.Boxes.Clear();
+            _crumbNodes.Clear();
+            PathBar.ItemsSource = Array.Empty<string>();
+            _hoverBoxIndex = -1;
+            _pointerInCanvas = false;
+            HideHoverTip();
+            SetScanningUi(false, null);
+            EmptyState.Visibility = Visibility.Visible;
+            StatusText.Text = status;
+            StatusRight.Text = ThreadStatusText();
+            TreemapCanvas.Invalidate();
+        }
+    }
+
+    private void EnsurePollTimer()
+    {
+        bool any = false;
+        for (int i = 0; i < _tabs.Count; i++)
+        {
+            if (_tabs[i].Scanning) { any = true; break; }
+        }
+        if (!any)
+        {
+            if (_pollTimer != null && _pollTimer.IsEnabled) _pollTimer.Stop();
+            return;
+        }
+        if (_pollTimer == null)
+        {
+            _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1000.0 / _refreshFps) };
+            _pollTimer.Tick += PollTimer_Tick;
+        }
+        var iv = TimeSpan.FromMilliseconds(1000.0 / _refreshFps);
+        if (_pollTimer.Interval != iv) _pollTimer.Interval = iv;
+        if (!_pollTimer.IsEnabled) _pollTimer.Start();
+    }
+
+    private void PollTimer_Tick(object sender, object e)
+    {
+        var snapshot = _tabs.ToArray();
+        for (int i = 0; i < snapshot.Length; i++)
+        {
+            var tab = snapshot[i];
+            if (!tab.Scanning) continue;
+            bool active = ReferenceEquals(tab, _active);
+            try
+            {
+                PollTab(tab, active);
+            }
+            catch (Exception ex)
+            {
+                CrashLog.Write("PollTimer_Tick", ex);
+                AbortTab(tab, "扫描失败");
+                if (active)
+                {
+                    StatusText.Text = "扫描失败";
+                    ShowMessage("扫描后处理失败", ex.Message, InfoBarSeverity.Error);
+                }
+            }
+        }
+        EnsurePollTimer();
+    }
+
+    private void PollTab(ScanTab tab, bool active)
+    {
+        if (tab.Session == null)
+        {
+            tab.Scanning = false;
+            RefreshTabHeader(tab);
+            return;
+        }
+        string currentRoot = tab.Session.Root;
+        DmProgress p;
+        try
+        {
+            p = tab.Session.Poll();
+        }
+        catch
+        {
+            AbortTab(tab, "就绪");
+            return;
+        }
+        if (p.State == DmNative.StateRunning)
+        {
+            if (tab.Live != null && tab.View != null && tab.Session.RefreshLive(tab.Live) && tab.Live.Count > tab.View.Count)
+            {
+                tab.View.SyncLive();
+                if (tab.View.Count > 0)
+                {
+                    if (tab.ViewRoot >= tab.View.Count || tab.View.Excluded[tab.ViewRoot] != 0)
+                    {
+                        tab.ViewRoot = 0;
+                        tab.NavBack.Clear();
+                    }
+                    if (tab.SelectedNode >= tab.View.Count || (tab.SelectedNode >= 0 && tab.View.Excluded[tab.SelectedNode] != 0))
+                    {
+                        tab.SelectedNode = -1;
+                    }
+                    if (active)
+                    {
+                        RebuildLayout();
+                        UpdateBreadcrumb();
+                        UpdateNavButtons();
+                        UpdateStatusRightView();
+                    }
+                }
+            }
+            tab.LatestStatus = $"正在扫描 {currentRoot} · 文件夹 {Fmt.Count(p.Dirs)} · 文件 {Fmt.Count(p.Files)} · 占用 {Fmt.Human(p.Disk)} · {p.ElapsedMs / 1000.0:0.0} 秒";
+            if (active) StatusText.Text = tab.LatestStatus;
+            return;
+        }
+
+        tab.Watch?.Stop();
+        if (p.State == DmNative.StateCancelled)
+        {
+            AbortTab(tab, "已取消扫描");
+            return;
+        }
+        if (p.State == DmNative.StateError)
+        {
+            string message = p.ErrorCode == 1 ? "路径无效或不是文件夹：" + currentRoot : "扫描线程启动失败。";
+            AbortTab(tab, "就绪");
+            tab.LatestStatus = "扫描失败";
+            if (active)
+            {
+                StatusText.Text = tab.LatestStatus;
+                ShowMessage("扫描失败", message, InfoBarSeverity.Error);
+            }
+            RefreshTabHeader(tab);
+            return;
+        }
+
+        string keepRootPath = tab.View != null && tab.View.Count > 0 && tab.ViewRoot >= 0 && tab.ViewRoot < tab.View.Count ? tab.View.Data.GetPath(tab.ViewRoot) : null;
+        bool hadSelection = tab.View != null && tab.SelectedNode >= 0 && tab.SelectedNode < tab.View.Count;
+        string keepSelPath = hadSelection ? tab.View.Data.GetPath(tab.SelectedNode) : null;
+
+        ScanResult result = tab.Session.TakeResult();
+        tab.Session.Dispose();
+        tab.Session = null;
+        if (result == null)
+        {
+            AbortTab(tab, "扫描失败");
+            if (active) ShowMessage("扫描失败", "无法读取扫描结果。", InfoBarSeverity.Error);
+            return;
+        }
+        if (tab.Live != null)
+        {
+            tab.Live.Dispose();
+            tab.Live = null;
+        }
+        tab.Result = result;
+        tab.WallMs = tab.Watch != null ? tab.Watch.Elapsed.TotalMilliseconds : 0;
+        tab.Watch = null;
+        tab.Scanning = false;
+        tab.View = new ScanView(result);
+        tab.Filter = FilterSpec.Parse(tab.FilterText ?? string.Empty);
+        if (!tab.Filter.IsEmpty) tab.View.ApplyFilter(tab.Filter);
+        tab.ViewRoot = 0;
+        if (!string.IsNullOrEmpty(keepRootPath))
+        {
+            int mapped = result.FindNodeByPath(keepRootPath);
+            if (mapped > 0 && mapped < tab.View.Count && (tab.Filter.IsEmpty || tab.View.Excluded[mapped] == 0))
+            {
+                tab.ViewRoot = mapped;
+            }
+        }
+        tab.SelectedNode = -1;
+        if (hadSelection && !string.IsNullOrEmpty(keepSelPath))
+        {
+            int mapped = result.FindNodeByPath(keepSelPath);
+            if (mapped >= 0 && mapped < tab.View.Count && (tab.Filter.IsEmpty || tab.View.Excluded[mapped] == 0))
+            {
+                tab.SelectedNode = mapped;
+            }
+        }
+        tab.NavBack.Clear();
+        tab.LatestStatus = ComputeStatusAfterScan(tab);
+        RefreshTabHeader(tab);
+        if (active)
+        {
+            SetScanningUi(false, null);
+            RebuildLayout();
+            UpdateBreadcrumb();
+            UpdateNavButtons();
+            UpdateStatusAfterScan();
+            _settings.LastFilter = tab.FilterText ?? string.Empty;
+            _settings.Save();
+        }
+    }
+}
