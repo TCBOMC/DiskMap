@@ -221,11 +221,24 @@ internal sealed class PaneView
         Grid.SetColumn(FilterBox, 3);
         _toolbar.Children.Add(FilterBox);
 
+        // 扫描按钮：仅显示 Fluent Folder Search 矢量图标（无文字），宽度与浏览按钮一致
+        const string scanIconXaml = """
+<Viewbox xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+         Width="18" Height="18" Stretch="Uniform">
+  <PathIcon Width="24" Height="24"
+            Data="M5.25 3C3.45507 3 2 4.45507 2 6.25V17.75C2 19.5449 3.45507 21 5.25 21H16.5H17V20.9776C16.8353 20.9924 16.6685 21 16.5 21C15.0385 21 13.7101 20.4299 12.7251 19.5H5.25C4.2835 19.5 3.5 18.7165 3.5 17.75V9.5H8.12868C8.72542 9.5 9.29771 9.26295 9.71967 8.84099L11.5607 7H18.75C19.7165 7 20.5 7.7835 20.5 8.75V11.7251C21.3227 12.5965 21.8637 13.7366 21.9776 15H22V8.75C22 6.95507 20.5449 5.5 18.75 5.5H11.5607L9.71967 3.65901C9.29771 3.23705 8.72542 3 8.12868 3H5.25ZM3.5 8V6.25C3.5 5.2835 4.2835 4.5 5.25 4.5H8.12868C8.32759 4.5 8.51836 4.57902 8.65901 4.71967L10.1893 6.25L8.65901 7.78033C8.51836 7.92098 8.32759 8 8.12868 8H3.5ZM16.5 20C17.4719 20 18.3718 19.6919 19.1074 19.1681L21.7197 21.7803C22.0126 22.0732 22.4874 22.0732 22.7803 21.7803C23.0732 21.4874 23.0732 21.0126 22.7803 20.7197L20.1681 18.1074C20.6919 17.3718 21 16.4719 21 15.5C21 13.0147 18.9853 11 16.5 11C14.0147 11 12 13.0147 12 15.5C12 17.9853 14.0147 20 16.5 20ZM16.5 18.5C14.8431 18.5 13.5 17.1569 13.5 15.5C13.5 13.8431 14.8431 12.5 16.5 12.5C18.1569 12.5 19.5 13.8431 19.5 15.5C19.5 17.1569 18.1569 18.5 16.5 18.5Z" />
+</Viewbox>
+""";
         ScanButton = new Button
         {
+            Width = 40,
             Height = 32,
+            Padding = new Thickness(0),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
-            Content = BuildButtonContent("\uE768", 12, "扫描"),
+            Content = (Viewbox)Microsoft.UI.Xaml.Markup.XamlReader.Load(scanIconXaml),
         };
         if (Application.Current.Resources.TryGetValue("AccentButtonStyle", out object accentStyle) && accentStyle is Style st)
             ScanButton.Style = st;
@@ -259,7 +272,7 @@ internal sealed class PaneView
         Grid.SetColumn(CancelButton, 6);
         _toolbar.Children.Add(CancelButton);
 
-        // 过滤框与路径框的最小宽度与扫描按钮一致（随按钮实际宽度同步），过滤框最大宽度保持 200；
+        // 过滤框与路径框的最小宽度与扫描按钮一致（扫描按钮宽度同浏览按钮，为 40），过滤框最大宽度保持 200；
         // 过滤框列是 Auto，必须按可用空间显式设置 Width 才能在 [最小, 最大] 范围内伸缩
         _toolbar.SizeChanged += (_, _) => UpdateToolbarWidths();
         ScanButton.SizeChanged += (_, _) => SyncToolbarMinWidths();
@@ -469,8 +482,9 @@ internal sealed class PaneView
         UpdateToolbarWidths();
     }
 
-    // 过滤框宽度随面板可用宽度变化：优先保持最大宽度 200，空间不足时先压缩路径框到其最小宽度，
-    // 仍不足再压缩过滤框，最低到扫描按钮宽度（与路径框最小宽度一致）。
+    // 过滤框宽度随面板可用宽度变化：优先保持最大宽度 200；
+    // 当路径框宽度降到过滤框最大宽度（200）时，保持路径框不再继续变窄，优先压缩过滤框，
+    // 直到过滤框降到最小宽度（与扫描按钮一致），之后才继续压缩路径框。
     private void UpdateToolbarWidths()
     {
         double available = _toolbar.ActualWidth;
@@ -484,7 +498,7 @@ internal sealed class PaneView
         if (CancelButton.Visibility == Visibility.Visible) fixedW += CancelButton.ActualWidth;
         double free = available - fixedW;
 
-        double width = Math.Min(FilterBoxMaxWidth, Math.Max(minW, free - minW));
+        double width = Math.Min(FilterBoxMaxWidth, Math.Max(minW, free - FilterBoxMaxWidth));
         if (double.IsNaN(width) || double.IsInfinity(width) || width <= 0) return;
         if (Math.Abs(FilterBox.Width - width) > 0.5) FilterBox.Width = width;
     }
