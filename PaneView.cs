@@ -97,7 +97,9 @@ internal sealed class PaneView
     public ScanState State { get; } = new();
     public Grid Root { get; }
     public Border ContentCard { get; }
-    public CanvasControl Canvas { get; }
+    public CanvasControl Canvas { get; private set; }
+    private bool _canvasLoaded;
+    private bool _rehostQueued;
     public Border HoverTip { get; }
 
     // 工具栏控件
@@ -121,6 +123,8 @@ internal sealed class PaneView
 
     // 悬停 / 选中
     private readonly TreemapLayout _layout = new();
+    private float _layoutW;
+    private float _layoutH;
     private int _hoverBoxIndex = -1;
     private Point _hoverPos;
     private bool _pointerInCanvas;
@@ -276,15 +280,7 @@ internal sealed class PaneView
         ContentCard.Child = _contentGrid;
 
         Canvas = new CanvasControl();
-        Canvas.Draw += Canvas_Draw;
-        Canvas.Loaded += (_, _) => RenderLog($"pane{_paneId} canvas loaded");
-        Canvas.Unloaded += (_, _) => RenderLog($"pane{_paneId} canvas unloaded");
-        Canvas.PointerMoved += Canvas_PointerMoved;
-        Canvas.PointerExited += Canvas_PointerExited;
-        Canvas.PointerPressed += Canvas_PointerPressed;
-        Canvas.DoubleTapped += Canvas_DoubleTapped;
-        Canvas.RightTapped += Canvas_RightTapped;
-        Canvas.SizeChanged += Canvas_SizeChanged;
+        AttachCanvas(Canvas);
         _contentGrid.Children.Add(Canvas);
 
         // 悬停详情面板
@@ -366,8 +362,96 @@ internal sealed class PaneView
         _watchTimer.Tick += (_, _) => WatchTick();
 
         Root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => _host.ActivatePane(this)), true);
-        Root.Loaded += (_, _) => LayoutDriveQuickPanel(true);
+        Root.Loaded += (_, _) => { LayoutDriveQuickPanel(true); ScheduleCanvasCheck(); };
         UpdateNavButtons();
+    }
+
+    private void AttachCanvas(CanvasControl canvas)
+    {
+        canvas.Draw += Canvas_Draw;
+        canvas.Loaded += (_, _) =>
+        {
+            if (!ReferenceEquals(Canvas, canvas)) return;
+            _canvasLoaded = true;
+            RenderLog($"pane{_paneId} canvas loaded");
+            canvas.DispatcherQueue?.TryEnqueue(() =>
+            {
+                if (_disposed || !ReferenceEquals(Canvas, canvas)) return;
+                RebuildLayout();
+            });
+        };
+        canvas.Unloaded += (_, _) =>
+        {
+            if (!ReferenceEquals(Canvas, canvas)) return;
+            _canvasLoaded = false;
+            RenderLog($"pane{_paneId} canvas unloaded");
+            ScheduleCanvasCheck();
+        };
+        canvas.PointerMoved += Canvas_PointerMoved;
+        canvas.PointerExited += Canvas_PointerExited;
+        canvas.PointerPressed += Canvas_PointerPressed;
+        canvas.DoubleTapped += Canvas_DoubleTapped;
+        canvas.RightTapped += Canvas_RightTapped;
+        canvas.SizeChanged += Canvas_SizeChanged;
+    }
+
+    private void ScheduleCanvasCheck()
+    {
+        if (_disposed || _rehostQueued) return;
+        var dq = Root.DispatcherQueue;
+        if (dq == null) return;
+        _rehostQueued = true;
+        dq.TryEnqueue(() =>
+        {
+            _rehostQueued = false;
+            if (_disposed || _canvasLoaded) return;
+            // 面板仍在可视树中，但 CanvasControl 处于卸载状态（快速重挂载时 Loaded/Unloaded 事件乱序导致 Win2D 停止绘制），重建控件
+            if (Root.XamlRoot == null || !IsConnectedToRoot(Canvas)) return;
+            RenderLog($"pane{_paneId} canvas rehost");
+            RecreateCanvas();
+        });
+    }
+
+    private bool IsConnectedToRoot(DependencyObject element)
+    {
+        var cur = element;
+        for (int i = 0; i < 64; i++)
+        {
+            if (ReferenceEquals(cur, Root)) return true;
+            cur = VisualTreeHelper.GetParent(cur);
+            if (cur == null) return false;
+        }
+        return false;
+    }
+
+    private void RecreateCanvas()
+    {
+        var old = Canvas;
+        try
+        {
+            old.Draw -= Canvas_Draw;
+            old.PointerMoved -= Canvas_PointerMoved;
+            old.PointerExited -= Canvas_PointerExited;
+            old.PointerPressed -= Canvas_PointerPressed;
+            old.DoubleTapped -= Canvas_DoubleTapped;
+            old.RightTapped -= Canvas_RightTapped;
+            old.SizeChanged -= Canvas_SizeChanged;
+            _contentGrid.Children.Remove(old);
+            old.RemoveFromVisualTree();
+        }
+        catch
+        {
+        }
+        _canvasLoaded = false;
+        var fresh = new CanvasControl();
+        Canvas = fresh;
+        AttachCanvas(fresh);
+        _contentGrid.Children.Insert(0, fresh);
+        fresh.DispatcherQueue?.TryEnqueue(() =>
+        {
+            if (_disposed || !ReferenceEquals(Canvas, fresh)) return;
+            RebuildLayout();
+        });
     }
 
     private static StackPanel BuildButtonContent(string glyph, double size, string text)
@@ -1419,10 +1503,13 @@ internal sealed class PaneView
         float h = (float)Canvas.ActualHeight;
         if (w < 8f || h < 8f)
         {
-            w = 900f;
-            h = 560f;
+            // 尚未完成布局测量：不按占位尺寸建树，等 SizeChanged 后再重建，避免错误尺寸的布局被绘制出来
+            Canvas.Invalidate();
+            return;
         }
         _layout.Build(State.View, State.ViewRoot, w, h);
+        _layoutW = w;
+        _layoutH = h;
         RenderLog($"pane{_paneId} rebuild boxes={_layout.Boxes.Count} w={w:0} h={h:0} canvas={Canvas.ActualWidth:0}x{Canvas.ActualHeight:0} root={State.ViewRoot}");
         if (_pointerInCanvas && State.View.Count > 0)
         {
@@ -1467,6 +1554,14 @@ internal sealed class PaneView
         float h = (float)sender.ActualHeight;
         ds.Clear(pal.CanvasBg);
         if (State.View == null) return;
+        // 画布尺寸与布局尺寸不一致（分屏/缩放过程中）时立即按当前尺寸重建，避免旧尺寸的布局出现空隙或溢出
+        if (w >= 8f && h >= 8f && (Math.Abs(w - _layoutW) > 0.5f || Math.Abs(h - _layoutH) > 0.5f))
+        {
+            _layout.Build(State.View, State.ViewRoot, w, h);
+            _layoutW = w;
+            _layoutH = h;
+            _hoverBoxIndex = -1;
+        }
         if (_layout.Boxes.Count == 0)
         {
             DrawCenterMessage(ds, State.Scanning ? "正在扫描…" : "当前视图没有可显示的占用项", w, h, pal);
