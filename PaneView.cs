@@ -92,6 +92,13 @@ internal sealed class PaneView
     public Button CloseButton { get; }
     public Button CancelButton { get; }
 
+    // 工具栏布局：路径框占满剩余空间；过滤框宽度在 [扫描按钮宽度, 200] 之间随可用空间变化
+    private const double ToolbarColumnSpacing = 8;
+    private const int ToolbarColumnCount = 7;
+    private const double FilterBoxMaxWidth = 200;
+    private Grid _toolbar;
+    private StackPanel _navPanel;
+
     // 内容区
     private readonly Grid _contentGrid;
     private readonly StackPanel _emptyState;
@@ -151,16 +158,16 @@ internal sealed class PaneView
         Root.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
 
         // ---- 工具栏 ----
-        var toolbar = new Grid
+        _toolbar = new Grid
         {
-            ColumnSpacing = 8,
+            ColumnSpacing = ToolbarColumnSpacing,
             Margin = new Thickness(0, 2, 0, 8),
         };
-        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        for (int i = 0; i < 5; i++) toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (int i = 0; i < 5; i++) _toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var navPanel = new StackPanel
+        _navPanel = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             Spacing = 4,
@@ -172,11 +179,11 @@ internal sealed class PaneView
         BackButton.Click += (_, _) => GoBack();
         UpButton.Click += (_, _) => GoUp();
         HomeButton.Click += (_, _) => { if (State.View != null && State.ViewRoot != 0) NavigateTo(0, true); };
-        navPanel.Children.Add(BackButton);
-        navPanel.Children.Add(UpButton);
-        navPanel.Children.Add(HomeButton);
-        Grid.SetColumn(navPanel, 0);
-        toolbar.Children.Add(navPanel);
+        _navPanel.Children.Add(BackButton);
+        _navPanel.Children.Add(UpButton);
+        _navPanel.Children.Add(HomeButton);
+        Grid.SetColumn(_navPanel, 0);
+        _toolbar.Children.Add(_navPanel);
 
         PathBox = new AutoSuggestBox
         {
@@ -191,17 +198,18 @@ internal sealed class PaneView
         PathBox.SuggestionChosen += PathBox_SuggestionChosen;
         PathBox.QuerySubmitted += PathBox_QuerySubmitted;
         Grid.SetColumn(PathBox, 1);
-        toolbar.Children.Add(PathBox);
+        _toolbar.Children.Add(PathBox);
 
         BrowseButton = MakeToolbarButton("\uE8B7", 15, "浏览文件夹");
         BrowseButton.Width = 40;
         BrowseButton.Click += BrowseButton_Click;
         Grid.SetColumn(BrowseButton, 2);
-        toolbar.Children.Add(BrowseButton);
+        _toolbar.Children.Add(BrowseButton);
 
         FilterBox = new TextBox
         {
-            MaxWidth = 200,
+            Width = FilterBoxMaxWidth,
+            MaxWidth = FilterBoxMaxWidth,
             Height = 32,
             PlaceholderText = "过滤: *.mp4;>1GB;|*.tmp",
             VerticalAlignment = VerticalAlignment.Center,
@@ -211,7 +219,7 @@ internal sealed class PaneView
         FilterBox.TextChanged += FilterBox_TextChanged;
         FilterBox.KeyDown += FilterBox_KeyDown;
         Grid.SetColumn(FilterBox, 3);
-        toolbar.Children.Add(FilterBox);
+        _toolbar.Children.Add(FilterBox);
 
         ScanButton = new Button
         {
@@ -224,12 +232,12 @@ internal sealed class PaneView
         ToolTipService.SetToolTip(ScanButton, "开始扫描 (路径框中按 Enter 也可开始)");
         ScanButton.Click += (_, _) => StartScan(PathBox.Text);
         Grid.SetColumn(ScanButton, 4);
-        toolbar.Children.Add(ScanButton);
+        _toolbar.Children.Add(ScanButton);
 
         CloseButton = MakeToolbarButton("\uE8BB", 12, "关闭当前页面（分屏时关闭此容器）");
         CloseButton.Click += (_, _) => _host.ClosePane(this);
         Grid.SetColumn(CloseButton, 5);
-        toolbar.Children.Add(CloseButton);
+        _toolbar.Children.Add(CloseButton);
 
         CancelButton = new Button
         {
@@ -249,14 +257,21 @@ internal sealed class PaneView
             }
         };
         Grid.SetColumn(CancelButton, 6);
-        toolbar.Children.Add(CancelButton);
+        _toolbar.Children.Add(CancelButton);
 
-        // 过滤框与路径框的最小宽度与扫描按钮一致（随按钮实际宽度同步），过滤框最大宽度保持 200
+        // 过滤框与路径框的最小宽度与扫描按钮一致（随按钮实际宽度同步），过滤框最大宽度保持 200；
+        // 过滤框列是 Auto，必须按可用空间显式设置 Width 才能在 [最小, 最大] 范围内伸缩
+        _toolbar.SizeChanged += (_, _) => UpdateToolbarWidths();
         ScanButton.SizeChanged += (_, _) => SyncToolbarMinWidths();
-        Root.Loaded += (_, _) => SyncToolbarMinWidths();
+        CancelButton.SizeChanged += (_, _) => UpdateToolbarWidths();
+        Root.Loaded += (_, _) =>
+        {
+            SyncToolbarMinWidths();
+            UpdateToolbarWidths();
+        };
 
-        Grid.SetRow(toolbar, 0);
-        Root.Children.Add(toolbar);
+        Grid.SetRow(_toolbar, 0);
+        Root.Children.Add(_toolbar);
 
         // ---- 内容区 ----
         ContentCard = new Border
@@ -451,6 +466,27 @@ internal sealed class PaneView
         if (w <= 0 || double.IsNaN(w) || double.IsInfinity(w)) return;
         if (Math.Abs(FilterBox.MinWidth - w) > 0.5) FilterBox.MinWidth = w;
         if (Math.Abs(PathBox.MinWidth - w) > 0.5) PathBox.MinWidth = w;
+        UpdateToolbarWidths();
+    }
+
+    // 过滤框宽度随面板可用宽度变化：优先保持最大宽度 200，空间不足时先压缩路径框到其最小宽度，
+    // 仍不足再压缩过滤框，最低到扫描按钮宽度（与路径框最小宽度一致）。
+    private void UpdateToolbarWidths()
+    {
+        double available = _toolbar.ActualWidth;
+        if (available <= 0 || double.IsNaN(available) || double.IsInfinity(available)) return;
+        double minW = ScanButton.ActualWidth;
+        if (minW <= 0 || double.IsNaN(minW) || double.IsInfinity(minW)) minW = FilterBox.MinWidth;
+        if (minW <= 0) return;
+
+        double fixedW = _navPanel.ActualWidth + BrowseButton.ActualWidth + ScanButton.ActualWidth + CloseButton.ActualWidth
+            + ToolbarColumnSpacing * (ToolbarColumnCount - 1);
+        if (CancelButton.Visibility == Visibility.Visible) fixedW += CancelButton.ActualWidth;
+        double free = available - fixedW;
+
+        double width = Math.Min(FilterBoxMaxWidth, Math.Max(minW, free - minW));
+        if (double.IsNaN(width) || double.IsInfinity(width) || width <= 0) return;
+        if (Math.Abs(FilterBox.Width - width) > 0.5) FilterBox.Width = width;
     }
 
     private static StackPanel BuildButtonContent(string glyph, double size, string text)
@@ -669,6 +705,7 @@ internal sealed class PaneView
         State.StatusRight = "";
         _emptyState.Visibility = Visibility.Visible;
         CancelButton.Visibility = Visibility.Collapsed;
+        UpdateToolbarWidths();
         CancelButton.IsEnabled = true;
         ScanButton.IsEnabled = true;
         PathBox.IsEnabled = true;
@@ -950,6 +987,7 @@ internal sealed class PaneView
         ScanButton.IsEnabled = !scanning;
         CancelButton.IsEnabled = true;
         CancelButton.Visibility = scanning ? Visibility.Visible : Visibility.Collapsed;
+        UpdateToolbarWidths();
         PathBox.IsEnabled = !scanning;
         BrowseButton.IsEnabled = !scanning;
         FilterBox.IsEnabled = !scanning;
