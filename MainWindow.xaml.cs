@@ -49,6 +49,7 @@ public sealed partial class MainWindow : Window
         _settings = AppSettings.Load();
         RootGrid.RequestedTheme = _settings.Theme == 1 ? ElementTheme.Light
             : _settings.Theme == 2 ? ElementTheme.Dark : ElementTheme.Default;
+        TitleBarHelper.ApplySystemThemeToCaptionButtons(this, RootGrid.ActualTheme);
         _scanThreads = (uint)Math.Clamp(_settings.Threads, 0, 64);
         _refreshFps = Math.Clamp(_settings.RefreshFps <= 0 ? 10 : _settings.RefreshFps, 1, 60);
         _palette = TreemapPalette.Create(IsDarkTheme());
@@ -136,7 +137,7 @@ public sealed partial class MainWindow : Window
     {
         FixTitleBarPadding();
         UpdateTabStripBackdrop();
-        ApplyCaptionButtonColors();
+        TitleBarHelper.ApplySystemThemeToCaptionButtons(this, RootGrid.ActualTheme);
         if (!_titleBarRootHooked && RootGrid.XamlRoot != null)
         {
             _titleBarRootHooked = true;
@@ -397,35 +398,9 @@ public sealed partial class MainWindow : Window
         return null;
     }
 
-    private void ApplyCaptionButtonColors()
-    {
-        try
-        {
-            var tb = AppWindow.TitleBar;
-            // 系统绘制的标题栏按钮默认悬停色未公开透明度，与 XAML 按钮不一致。
-            // 通过 AppWindowTitleBar（ExtendsContentIntoTitleBar=true 时支持 alpha）
-            // 显式指定同一组 WinUI 主题资源颜色：
-            // 浅色 SubtleFillColorSecondary #09000000 / SubtleFillColorTertiary #06000000
-            // 深色 SubtleFillColorSecondary #0FFFFFFF / SubtleFillColorTertiary #0AFFFFFF
-            bool dark = IsDarkTheme();
-            var transparent = Windows.UI.Color.FromArgb(0, 0, 0, 0);
-            tb.ButtonBackgroundColor = transparent;
-            tb.ButtonInactiveBackgroundColor = transparent;
-            tb.ButtonHoverBackgroundColor = dark
-                ? Windows.UI.Color.FromArgb(0x0F, 255, 255, 255)
-                : Windows.UI.Color.FromArgb(0x09, 0, 0, 0);
-            tb.ButtonPressedBackgroundColor = dark
-                ? Windows.UI.Color.FromArgb(0x0A, 255, 255, 255)
-                : Windows.UI.Color.FromArgb(0x06, 0, 0, 0);
-        }
-        catch
-        {
-        }
-    }
-
     private void RootGrid_ActualThemeChanged(FrameworkElement sender, object args)
     {
-        ApplyCaptionButtonColors();
+        TitleBarHelper.ApplySystemThemeToCaptionButtons(this, RootGrid.ActualTheme);
         _backdropW = -1;
         UpdateTabStripBackdrop();
         DispatcherQueue.TryEnqueue(() => { _backdropW = -1; UpdateTabStripBackdrop(); });
@@ -689,6 +664,8 @@ public sealed partial class MainWindow : Window
             _settings.Theme = Math.Clamp(t, 0, 2);
             RootGrid.RequestedTheme = _settings.Theme == 1 ? ElementTheme.Light
                 : _settings.Theme == 2 ? ElementTheme.Dark : ElementTheme.Default;
+            // ActualTheme 未变化时不会触发 ActualThemeChanged，这里显式同步一次
+            TitleBarHelper.ApplySystemThemeToCaptionButtons(this, RootGrid.ActualTheme);
             _settings.Save();
             UpdateThemeMenuChecks();
         }
