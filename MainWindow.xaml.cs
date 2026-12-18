@@ -85,13 +85,6 @@ public sealed partial class MainWindow : Window
         FilterBox.Text = _settings.LastFilter ?? string.Empty;
         _switchingTab = false;
         InitializeTabs(initialPath, _settings.LastFilter ?? string.Empty);
-        StatusRight.Text = ThreadStatusText();
-    }
-
-    private string ThreadStatusText()
-    {
-        string t = _scanThreads == 0 ? "线程 自动" : $"线程 {_scanThreads}";
-        return _scanning || _viewRoot == 0 ? $"{t} · {_refreshFps} fps" : t;
     }
 
     private void ConfigureWindow()
@@ -349,13 +342,91 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void PathBox_KeyDown(object sender, KeyRoutedEventArgs e)
+    private bool _pathSuggestSuppress;
+
+    private void PathBox_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
     {
-        if (e.Key == VirtualKey.Enter)
+        if (_pathSuggestSuppress) return;
+        if (args.Reason != AutoSuggestionBoxTextChangeReason.UserInput)
         {
-            e.Handled = true;
-            StartScan(PathBox.Text);
+            // 程序设置路径（启动、切换标签、浏览选择、扫描完成归一化）时不弹出提示
+            sender.IsSuggestionListOpen = false;
+            return;
         }
+        var suggestions = BuildPathSuggestions(sender.Text);
+        sender.ItemsSource = suggestions;
+        sender.IsSuggestionListOpen = suggestions.Count > 0;
+    }
+
+    private void PathBox_SuggestionChosen(AutoSuggestBox sender, AutoSuggestBoxSuggestionChosenEventArgs args)
+    {
+        if (args.SelectedItem is string s)
+        {
+            // 选中后补上分隔符，便于继续输入更深的子目录
+            _pathSuggestSuppress = true;
+            sender.Text = s.EndsWith('\\') ? s : s + "\\";
+            _pathSuggestSuppress = false;
+        }
+    }
+
+    private void PathBox_QuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
+    {
+        string path = args.ChosenSuggestion as string ?? args.QueryText ?? sender.Text;
+        StartScan(path);
+    }
+
+    /// <summary>按当前输入给出磁盘 / 子文件夹路径提示。</summary>
+    private List<string> BuildPathSuggestions(string raw)
+    {
+        var result = new List<string>();
+        string text = (raw ?? string.Empty).Trim().Trim('"').Replace('/', '\\');
+        if (text.Length == 0)
+        {
+            foreach (var d in _drives) result.Add(d.Name);
+            return result;
+        }
+        // 只输入了盘符（如 "D" 或 "D:"）：提示匹配的磁盘根目录
+        if (text.Length <= 2 && (text.Length == 1 || text[1] == ':'))
+        {
+            foreach (var d in _drives)
+            {
+                if (d.Name.StartsWith(text, StringComparison.OrdinalIgnoreCase)) result.Add(d.Name);
+            }
+            return result;
+        }
+        int sep = text.LastIndexOf('\\');
+        if (sep < 0) return result;
+        string dirPart;
+        string prefix;
+        if (sep == text.Length - 1)
+        {
+            dirPart = text;
+            prefix = string.Empty;
+        }
+        else
+        {
+            dirPart = text[..(sep + 1)];
+            prefix = text[(sep + 1)..];
+        }
+        if (dirPart.Length == 2 && dirPart[1] == ':') dirPart += "\\";
+        try
+        {
+            if (!Directory.Exists(dirPart)) return result;
+            foreach (string dir in Directory.EnumerateDirectories(dirPart))
+            {
+                string name = Path.GetFileName(dir);
+                if (name.Length == 0) continue;
+                if (prefix.Length > 0 && !name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+                result.Add(dir.EndsWith('\\') ? dir : dir + "\\");
+            }
+        }
+        catch
+        {
+            // 无权限 / 路径不可访问时不提示
+        }
+        result.Sort(StringComparer.OrdinalIgnoreCase);
+        if (result.Count > 15) result.RemoveRange(15, result.Count - 15);
+        return result;
     }
 
     private void ScanButton_Click(object sender, RoutedEventArgs e)
@@ -558,7 +629,7 @@ public sealed partial class MainWindow : Window
         {
             EmptyState.Visibility = Visibility.Collapsed;
             StatusText.Text = $"正在扫描 {root} ...";
-            StatusRight.Text = ThreadStatusText();
+            StatusRight.Text = string.Empty;
             BackButton.IsEnabled = false;
             UpButton.IsEnabled = false;
             HomeButton.IsEnabled = false;
@@ -673,7 +744,7 @@ public sealed partial class MainWindow : Window
         if (_viewRoot != 0 && _viewRoot < _view.Count)
             StatusRight.Text = $"当前视图：{_view.Data.GetName(_viewRoot)}（占根目录 {Fmt.Percent(_view.Disk[_viewRoot], _view.Disk[0])}）";
         else
-            StatusRight.Text = ThreadStatusText();
+            StatusRight.Text = string.Empty;
     }
 
     private void UpdateBreadcrumb()
@@ -1030,8 +1101,6 @@ public sealed partial class MainWindow : Window
             _scanThreads = (uint)_settings.Threads;
             _settings.Save();
             UpdateThreadMenuChecks();
-            if (_scanning) StatusRight.Text = ThreadStatusText();
-            else UpdateStatusRightView();
         }
     }
 
@@ -1044,8 +1113,6 @@ public sealed partial class MainWindow : Window
             _settings.Save();
             UpdateFpsMenuChecks();
             if (_pollTimer != null) _pollTimer.Interval = TimeSpan.FromMilliseconds(1000.0 / _refreshFps);
-            if (_scanning) StatusRight.Text = ThreadStatusText();
-            else UpdateStatusRightView();
         }
     }
 

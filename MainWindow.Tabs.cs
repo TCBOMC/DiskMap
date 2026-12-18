@@ -196,7 +196,7 @@ public sealed partial class MainWindow
                 StatusText.Text = string.IsNullOrEmpty(tab.LatestStatus)
                     ? $"正在扫描 {tab.RootPath} ..."
                     : tab.LatestStatus;
-                StatusRight.Text = ThreadStatusText();
+                StatusRight.Text = string.Empty;
             }
             else if (tab.Result != null)
             {
@@ -226,7 +226,7 @@ public sealed partial class MainWindow
             UpButton.IsEnabled = false;
             HomeButton.IsEnabled = false;
             StatusText.Text = string.IsNullOrEmpty(tab.LatestStatus) ? "就绪" : tab.LatestStatus;
-            StatusRight.Text = ThreadStatusText();
+            StatusRight.Text = string.Empty;
             TreemapCanvas.Invalidate();
         }
         if (tab.PendingFullRescan && tab.Result != null && !tab.Scanning)
@@ -328,7 +328,7 @@ public sealed partial class MainWindow
             SetScanningUi(false, null);
             EmptyState.Visibility = Visibility.Visible;
             StatusText.Text = status;
-            StatusRight.Text = ThreadStatusText();
+            StatusRight.Text = string.Empty;
             TreemapCanvas.Invalidate();
         }
     }

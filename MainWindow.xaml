@@ -82,12 +82,16 @@
                 SelectionChanged="DriveCombo_SelectionChanged"
                 ToolTipService.ToolTip="选择要扫描的磁盘" />
 
-            <TextBox
+            <AutoSuggestBox
                 x:Name="PathBox"
                 Grid.Column="1"
                 Height="32"
                 PlaceholderText="输入或选择要扫描的磁盘 / 文件夹路径"
-                KeyDown="PathBox_KeyDown" />
+                MaxSuggestionListHeight="320"
+                TextChanged="PathBox_TextChanged"
+                SuggestionChosen="PathBox_SuggestionChosen"
+                QuerySubmitted="PathBox_QuerySubmitted"
+                ToolTipService.ToolTip="输入路径自动提示子文件夹，按 Enter 开始扫描" />
 
             <Button
                 x:Name="BrowseButton"
@@ -180,12 +184,11 @@
             </Button>
         </Grid>
 
-        <!-- Navigation / breadcrumb / legend -->
+        <!-- Navigation / breadcrumb -->
         <Grid Grid.Row="2" Margin="12,0,12,8" ColumnSpacing="8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
             <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
@@ -232,13 +235,6 @@
                 Grid.Column="1"
                 VerticalAlignment="Center"
                 ItemClicked="PathBar_ItemClicked" />
-
-            <StackPanel
-                x:Name="LegendPanel"
-                Grid.Column="2"
-                Orientation="Horizontal"
-                Spacing="10"
-                VerticalAlignment="Center" />
         </Grid>
 
         <!-- Main area -->
@@ -367,6 +363,7 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <TextBlock
                 x:Name="StatusText"
@@ -381,6 +378,12 @@
                 Text=""
                 FontSize="12"
                 Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <StackPanel
+                x:Name="LegendPanel"
+                Grid.Column="2"
+                Orientation="Horizontal"
+                Spacing="10"
+                VerticalAlignment="Center" />
         </Grid>
 
         <!-- Toast notifications: 浮在右上角，不占用布局空间，云母透明卡片 + 进出场动画 -->
