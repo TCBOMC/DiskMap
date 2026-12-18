@@ -5,7 +5,9 @@ using Microsoft.Graphics.Canvas.Text;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
 using Windows.UI;
 using Windows.UI.Text;
@@ -408,36 +410,120 @@ public sealed partial class MainWindow
         int node = _layout.Boxes[idx].Node;
         SelectNode(node);
         bool isDir = _view.Data.GetNode(node).IsDir;
-        var menu = new MenuFlyout();
-        if (isDir)
-        {
-            var zoom = new MenuFlyoutItem { Text = "放大查看" };
-            zoom.Icon = new FontIcon { Glyph = "\uE8A3" };
-            zoom.Click += (_, _) => NavigateTo(node, true);
-            menu.Items.Add(zoom);
-        }
-        var open = new MenuFlyoutItem { Text = isDir ? "在资源管理器中打开" : "在资源管理器中显示" };
-        open.Icon = new FontIcon { Glyph = "\uE838" };
-        open.Click += (_, _) => OpenSelectedInExplorer();
-        menu.Items.Add(open);
-        var copy = new MenuFlyoutItem { Text = "复制路径" };
-        copy.Icon = new FontIcon { Glyph = "\uE8C8" };
-        copy.Click += (_, _) => CopySelectedPath();
-        menu.Items.Add(copy);
-        menu.Items.Add(new MenuFlyoutSeparator());
-        var more = new MenuFlyoutItem { Text = "显示更多选项" };
-        more.Icon = new FontIcon { Glyph = "\uE712" };
         string shellPath = _view.Data.GetPath(node);
         ShellContextMenu.TryGetCursorPos(out int sx, out int sy);
-        more.Click += (_, _) => ShowShellContextMenu(shellPath, sx, sy);
-        menu.Items.Add(more);
-        menu.ShowAt(TreemapCanvas, pt);
+        var flyout = BuildNodeContextMenu(node, isDir, shellPath, sx, sy);
+        flyout.ShowAt(TreemapCanvas, new FlyoutShowOptions { Position = pt });
+    }
+
+    /// <summary>
+    /// 仿 Win11 新式右键菜单：顶部一排图标快捷按钮，中间为完整选项列表，底部为「显示更多选项」。
+    /// </summary>
+    private Flyout BuildNodeContextMenu(int node, bool isDir, string shellPath, int screenX, int screenY)
+    {
+        var flyout = new Flyout
+        {
+            Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft,
+        };
+        if (RootGrid.Resources.TryGetValue("NodeContextFlyoutPresenterStyle", out object styleObj) &&
+            styleObj is Style presenterStyle)
+            flyout.FlyoutPresenterStyle = presenterStyle;
+
+        var dividerStyle = (Style)RootGrid.Resources["CtxMenuDividerStyle"];
+        var transparent = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+
+        var panel = new StackPanel();
+
+        // ---- 顶部快捷图标按钮行：剪切 / 复制 / 粘贴 / 重命名 / 删除（左对齐，宽度随内容自适应） ----
+        var topRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = new Thickness(6, 4, 6, 4),
+        };
+        void AddQuick(string glyph, string label, string tip, Action action)
+        {
+            var content = new StackPanel { Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center };
+            content.Children.Add(new FontIcon
+            {
+                Glyph = glyph,
+                FontSize = 16,
+                HorizontalAlignment = HorizontalAlignment.Center,
+            });
+            content.Children.Add(new TextBlock
+            {
+                Text = label,
+                FontSize = 11,
+                HorizontalAlignment = HorizontalAlignment.Center,
+            });
+            var btn = new Button
+            {
+                Content = content,
+                Width = 54,
+                Height = 58,
+                Padding = new Thickness(2),
+                Background = transparent,
+                BorderThickness = new Thickness(0),
+                CornerRadius = new CornerRadius(4),
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center,
+            };
+            ToolTipService.SetToolTip(btn, tip);
+            btn.Click += (_, _) => { flyout.Hide(); action(); };
+            topRow.Children.Add(btn);
+        }
+        AddQuick("\uE8C6", "剪切", "剪切", () => CutNode(node));
+        AddQuick("\uE8C8", "复制", "复制", () => CopyNodeToClipboard(node));
+        // 粘贴只在剪贴板中有可粘贴的文件/文件夹、且右键点击的是文件夹时出现
+        if (isDir && FileClipboard.HasFiles())
+            AddQuick("\uE77F", "粘贴", "粘贴到此文件夹", () => PasteIntoNode(node));
+        AddQuick("\uE8AC", "重命名", "重命名", () => RenameNode(node));
+        AddQuick("\uE74D", "删除", "删除到回收站", () => DeleteNode(node));
+        panel.Children.Add(topRow);
+        panel.Children.Add(new Border { Style = dividerStyle });
+
+        // ---- 中间列表区 ----
+        void AddRow(string glyph, string label, Action action)
+        {
+            var row = new Grid { ColumnSpacing = 10, Padding = new Thickness(10, 0, 10, 0) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var icon = new FontIcon { Glyph = glyph, FontSize = 16, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(icon, 0);
+            row.Children.Add(icon);
+            var text = new TextBlock { Text = label, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(text, 1);
+            row.Children.Add(text);
+            var btn = new Button
+            {
+                Content = row,
+                Height = 36,
+                Margin = new Thickness(4, 0, 4, 0),
+                Padding = new Thickness(0),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Background = transparent,
+                BorderThickness = new Thickness(0),
+                CornerRadius = new CornerRadius(4),
+            };
+            btn.Click += (_, _) => { flyout.Hide(); action(); };
+            panel.Children.Add(btn);
+        }
+        if (isDir) AddRow("\uE8A3", "放大查看", () => NavigateTo(node, true));
+        AddRow("\uE838", isDir ? "在资源管理器中打开" : "在资源管理器中显示", () => OpenSelectedInExplorer());
+        AddRow("\uE8C8", "复制路径", () => CopyNodePath(node));
+        panel.Children.Add(new Border { Style = dividerStyle });
+        AddRow("\uE712", "显示更多选项", () => ShowShellContextMenu(shellPath, screenX, screenY));
+
+        flyout.Content = panel;
+        return flyout;
     }
 
     private void ShowShellContextMenu(string path, int screenX, int screenY)
     {
         IntPtr hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-        // 等 MenuFlyout 完全收起后再弹出模态的 Shell 菜单，避免首次点击被 flyout 的关闭逻辑吞掉。
+        // 等右键菜单完全收起后再弹出模态的 Shell 菜单，避免首次点击被 flyout 的关闭逻辑吞掉。
         DispatcherQueue.TryEnqueue(async () =>
         {
             await System.Threading.Tasks.Task.Delay(80);

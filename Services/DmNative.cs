@@ -21,6 +21,7 @@ public struct DmNode
 
     public bool IsDir => (Flags & 1u) != 0;
     public bool IsRoot => (Flags & 2u) != 0;
+    public bool IsDeleted => (Flags & 4u) != 0;
 }
 
 [StructLayout(LayoutKind.Sequential)]

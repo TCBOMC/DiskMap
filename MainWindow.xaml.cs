@@ -38,7 +38,7 @@ public sealed partial class MainWindow : Window
 
     // Active-tab state lives on ScanTab; these forward so all existing UI code keeps working.
     private ScanSession _session { get => T.Session; set => T.Session = value; }
-    private ScanResult _result { get => T.Result; set => T.Result = value; }
+    private MutableScanData _result { get => T.Result; set => T.Result = value; }
     private LiveScanData _live { get => T.Live; set => T.Live = value; }
     private ScanView _view { get => T.View; set => T.View = value; }
     private FilterSpec _filter { get => T.Filter; set => T.Filter = value; }
@@ -473,6 +473,7 @@ public sealed partial class MainWindow : Window
             ShowMessage("无法扫描", $"找不到目录：{root}", InfoBarSeverity.Error);
             return;
         }
+        StopWatcher(T);
         HideMessage();
         _filterTimer.Stop();
         _resizeTimer.Stop();
@@ -762,11 +763,16 @@ public sealed partial class MainWindow : Window
 
     private void CopySelectedPath()
     {
-        if (_view == null || _selectedNode < 0 || _selectedNode >= _view.Count) return;
+        CopyNodePath(_selectedNode);
+    }
+
+    private void CopyNodePath(int node)
+    {
+        if (_view == null || node < 0 || node >= _view.Count) return;
         try
         {
             var dp = new DataPackage();
-            dp.SetText(_view.Data.GetPath(_selectedNode));
+            dp.SetText(_view.Data.GetPath(node));
             Clipboard.SetContent(dp);
             StatusRight.Text = "已复制路径";
         }
@@ -774,6 +780,194 @@ public sealed partial class MainWindow : Window
         {
             // clipboard busy: ignore
         }
+    }
+
+    // ---- 右键菜单文件操作：剪切 / 复制 / 粘贴 / 重命名 / 删除 ----
+
+    private void CutNode(int node)
+    {
+        if (_view == null || node < 0 || node >= _view.Count) return;
+        string path = _view.Data.GetPath(node);
+        string name = _view.Data.GetName(node);
+        try
+        {
+            FileClipboard.SetFiles(new[] { path }, move: true);
+            StatusRight.Text = $"已剪切：{name}";
+        }
+        catch (Exception ex)
+        {
+            ShowMessage("无法剪切", ex.Message, InfoBarSeverity.Warning);
+        }
+    }
+
+    private void CopyNodeToClipboard(int node)
+    {
+        if (_view == null || node < 0 || node >= _view.Count) return;
+        string path = _view.Data.GetPath(node);
+        string name = _view.Data.GetName(node);
+        try
+        {
+            FileClipboard.SetFiles(new[] { path }, move: false);
+            StatusRight.Text = $"已复制：{name}";
+        }
+        catch (Exception ex)
+        {
+            ShowMessage("无法复制", ex.Message, InfoBarSeverity.Warning);
+        }
+    }
+
+    private async void PasteIntoNode(int node)
+    {
+        if (_view == null || node < 0 || node >= _view.Count) return;
+        if (!_view.Data.GetNode(node).IsDir) return;
+        string destDir = _view.Data.GetPath(node);
+        if (!FileClipboard.TryGetFiles(out string[] sources, out bool move) || sources.Length == 0)
+        {
+            ShowMessage("无法粘贴", "剪贴板中没有可粘贴的文件或文件夹。", InfoBarSeverity.Warning);
+            return;
+        }
+        StatusText.Text = "正在粘贴...";
+        try
+        {
+            PasteResult res = await Task.Run(() => FileOperations.Paste(sources, destDir, move));
+            if (move && res.Done > 0 && res.Errors.Count == 0)
+                FileClipboard.Clear();
+            if (res.Done == 0 && res.Errors.Count > 0)
+            {
+                ShowMessage("粘贴失败", res.Errors[0], InfoBarSeverity.Error);
+                return;
+            }
+            string summary = $"{(move ? "移动" : "复制")}了 {res.Done} 个项目到 {destDir}";
+            if (res.Errors.Count > 0)
+                summary += $"；{res.Errors.Count} 个失败：{res.Errors[0]}";
+            RefreshAfterFileOperation("粘贴完成", summary,
+                res.Errors.Count > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
+        }
+        catch (Exception ex)
+        {
+            ShowMessage("粘贴失败", ex.Message, InfoBarSeverity.Error);
+        }
+    }
+
+    private async void RenameNode(int node)
+    {
+        if (_view == null || node < 0 || node >= _view.Count) return;
+        string path = _view.Data.GetPath(node);
+        string oldName = _view.Data.GetName(node);
+        bool isDir = _view.Data.GetNode(node).IsDir;
+        string parent = Path.GetDirectoryName(path);
+        if (string.IsNullOrEmpty(parent)) return;
+
+        var box = new TextBox { Text = oldName, PlaceholderText = "输入新名称" };
+        var errorText = new TextBlock
+        {
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Visibility = Visibility.Collapsed,
+            Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 196, 43, 28)),
+        };
+        var panel = new StackPanel { Spacing = 8 };
+        panel.Children.Add(box);
+        panel.Children.Add(errorText);
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = RootGrid.XamlRoot,
+            Title = "重命名",
+            Content = panel,
+            PrimaryButtonText = "确定",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        int selLen = isDir ? oldName.Length : Path.GetFileNameWithoutExtension(oldName).Length;
+        dialog.Opened += (_, _) =>
+        {
+            box.Focus(FocusState.Programmatic);
+            box.Select(0, Math.Max(0, Math.Min(selLen, box.Text.Length)));
+        };
+        string newName = null;
+        dialog.PrimaryButtonClick += (_, args) =>
+        {
+            string candidate = (box.Text ?? string.Empty).Trim();
+            if (!FileOperations.IsValidFileName(candidate))
+            {
+                args.Cancel = true;
+                errorText.Text = "名称无效：不能为空，且不能包含 \\ / : * ? \" < > | 等字符。";
+                errorText.Visibility = Visibility.Visible;
+                return;
+            }
+            if (string.Equals(candidate, oldName, StringComparison.Ordinal))
+            {
+                newName = null;
+                return;
+            }
+            string target = Path.Combine(parent, candidate);
+            if (!string.Equals(target, path, StringComparison.OrdinalIgnoreCase) &&
+                (File.Exists(target) || Directory.Exists(target)))
+            {
+                args.Cancel = true;
+                errorText.Text = "已存在同名文件或文件夹。";
+                errorText.Visibility = Visibility.Visible;
+                return;
+            }
+            newName = candidate;
+        };
+
+        ContentDialogResult result = await dialog.ShowAsync();
+        if (result != ContentDialogResult.Primary || newName == null) return;
+        try
+        {
+            string finalName = newName;
+            await Task.Run(() => FileOperations.Rename(path, finalName));
+            RefreshAfterFileOperation("重命名完成", $"已将“{oldName}”重命名为“{newName}”");
+        }
+        catch (Exception ex)
+        {
+            ShowMessage("重命名失败", ex.Message, InfoBarSeverity.Error);
+        }
+    }
+
+    private async void DeleteNode(int node)
+    {
+        if (_view == null || node < 0 || node >= _view.Count) return;
+        string path = _view.Data.GetPath(node);
+        string name = _view.Data.GetName(node);
+        var dialog = new ContentDialog
+        {
+            XamlRoot = RootGrid.XamlRoot,
+            Title = "删除",
+            Content = $"确定要将“{name}”移到回收站吗？",
+            PrimaryButtonText = "删除",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        ContentDialogResult result = await dialog.ShowAsync();
+        if (result != ContentDialogResult.Primary) return;
+        try
+        {
+            await Task.Run(() => FileOperations.DeleteToRecycleBin(path));
+            RefreshAfterFileOperation("已删除", $"已将“{name}”移到回收站");
+        }
+        catch (Exception ex)
+        {
+            ShowMessage("删除失败", ex.Message, InfoBarSeverity.Error);
+        }
+    }
+
+    /// <summary>文件操作完成后重新扫描当前根目录，并尽量恢复缩放视图与选中项。</summary>
+    private void RefreshAfterFileOperation(string title, string message, InfoBarSeverity severity = InfoBarSeverity.Success)
+    {
+        string root = T.RootPath;
+        if (_view != null && _view.Count > 0)
+        {
+            if (_viewRoot > 0 && _viewRoot < _view.Count)
+                T.PendingViewRootPath = _view.Data.GetPath(_viewRoot);
+            if (_selectedNode >= 0 && _selectedNode < _view.Count)
+                T.PendingSelectPath = _view.Data.GetPath(_selectedNode);
+        }
+        if (!_scanning && !string.IsNullOrEmpty(root) && Directory.Exists(root))
+            StartScan(root);
+        ShowMessage(title, message, severity);
     }
 
     private void UpdateThreadMenuChecks()
@@ -907,6 +1101,7 @@ public sealed partial class MainWindow : Window
         {
             _filterTimer.Stop();
             _resizeTimer.Stop();
+            if (_watchTimer != null) _watchTimer.Stop();
             StopPolling();
             for (int i = 0; i < _tabs.Count; i++)
             {

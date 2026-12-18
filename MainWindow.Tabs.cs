@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using DiskMap.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -16,7 +18,7 @@ public sealed partial class MainWindow
         public string RootPath = "";
         public string FilterText = "";
         public ScanSession Session;
-        public ScanResult Result;
+        public MutableScanData Result;
         public LiveScanData Live;
         public ScanView View;
         public FilterSpec Filter = FilterSpec.Empty;
@@ -27,6 +29,12 @@ public sealed partial class MainWindow
         public readonly List<int> NavBack = new();
         public int SelectedNode = -1;
         public string LatestStatus = "就绪";
+        public string PendingViewRootPath;
+        public string PendingSelectPath;
+        public FileSystemWatcher Watcher;
+        public readonly ConcurrentQueue<WatchEvent> WatchQueue = new();
+        public volatile bool WatchOverflow;
+        public bool PendingFullRescan;
         public TabViewItem Item;
     }
 
@@ -221,6 +229,15 @@ public sealed partial class MainWindow
             StatusRight.Text = ThreadStatusText();
             TreemapCanvas.Invalidate();
         }
+        if (tab.PendingFullRescan && tab.Result != null && !tab.Scanning)
+        {
+            tab.PendingFullRescan = false;
+            string root = tab.RootPath;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (ReferenceEquals(_active, tab) && !_scanning) StartScan(root);
+            });
+        }
     }
 
     private void DisposeTabState(ScanTab tab)
@@ -228,6 +245,7 @@ public sealed partial class MainWindow
         if (tab == null) return;
         try
         {
+            StopWatcher(tab);
             if (tab.Session != null)
             {
                 tab.Session.Cancel();
@@ -248,6 +266,8 @@ public sealed partial class MainWindow
             tab.Watch = null;
             tab.Scanning = false;
             tab.NavBack.Clear();
+            tab.PendingViewRootPath = null;
+            tab.PendingSelectPath = null;
         }
         catch
         {
@@ -258,7 +278,9 @@ public sealed partial class MainWindow
     private string ComputeStatusAfterScan(ScanTab tab)
     {
         if (tab.Result == null || tab.View == null) return string.IsNullOrEmpty(tab.LatestStatus) ? "就绪" : tab.LatestStatus;
-        string text = $"{Fmt.Count(tab.Result.Info.TotalDirs)} 个文件夹 · {Fmt.Count(tab.Result.Info.TotalFiles)} 个文件 · 占用 {Fmt.Human(tab.View.TotalDisk)} · 逻辑 {Fmt.Human(tab.View.TotalSize)} · 耗时 {tab.WallMs / 1000.0:0.00} 秒";
+        ulong totalFiles = tab.View.Count > 0 ? tab.View.Data.GetNode(0).FileCount : 0;
+        ulong totalDirs = tab.View.Count > 0 ? tab.View.Data.GetNode(0).DirCount + 1 : 0;
+        string text = $"{Fmt.Count(totalDirs)} 个文件夹 · {Fmt.Count(totalFiles)} 个文件 · 占用 {Fmt.Human(tab.View.TotalDisk)} · 逻辑 {Fmt.Human(tab.View.TotalSize)} · 耗时 {tab.WallMs / 1000.0:0.00} 秒";
         if (tab.View.IsFiltered) text += $" · 已过滤：{tab.Filter.Expression}（匹配文件 {Fmt.Count(tab.View.TotalFiles)} 个）";
         return text;
     }
@@ -266,6 +288,7 @@ public sealed partial class MainWindow
     private void AbortTab(ScanTab tab, string status)
     {
         if (tab == null) return;
+        StopWatcher(tab);
         if (tab.Result != null)
         {
             try { tab.Result.Dispose(); } catch { }
@@ -290,6 +313,8 @@ public sealed partial class MainWindow
         tab.WallMs = 0;
         tab.Scanning = false;
         tab.LatestStatus = status;
+        tab.PendingViewRootPath = null;
+        tab.PendingSelectPath = null;
         RefreshTabHeader(tab);
 
         if (ReferenceEquals(tab, _active))
@@ -425,18 +450,29 @@ public sealed partial class MainWindow
             return;
         }
 
-        string keepRootPath = tab.View != null && tab.View.Count > 0 && tab.ViewRoot >= 0 && tab.ViewRoot < tab.View.Count ? tab.View.Data.GetPath(tab.ViewRoot) : null;
+        string keepRootPath = tab.PendingViewRootPath ?? (tab.View != null && tab.View.Count > 0 && tab.ViewRoot >= 0 && tab.ViewRoot < tab.View.Count ? tab.View.Data.GetPath(tab.ViewRoot) : null);
         bool hadSelection = tab.View != null && tab.SelectedNode >= 0 && tab.SelectedNode < tab.View.Count;
-        string keepSelPath = hadSelection ? tab.View.Data.GetPath(tab.SelectedNode) : null;
+        string keepSelPath = tab.PendingSelectPath ?? (hadSelection ? tab.View.Data.GetPath(tab.SelectedNode) : null);
+        tab.PendingViewRootPath = null;
+        tab.PendingSelectPath = null;
 
-        ScanResult result = tab.Session.TakeResult();
+        ScanResult nativeResult = tab.Session.TakeResult();
         tab.Session.Dispose();
         tab.Session = null;
-        if (result == null)
+        if (nativeResult == null)
         {
             AbortTab(tab, "扫描失败");
             if (active) ShowMessage("扫描失败", "无法读取扫描结果。", InfoBarSeverity.Error);
             return;
+        }
+        MutableScanData result;
+        try
+        {
+            result = MutableScanData.FromScanResult(nativeResult);
+        }
+        finally
+        {
+            nativeResult.Dispose();
         }
         if (tab.Live != null)
         {
@@ -460,7 +496,7 @@ public sealed partial class MainWindow
             }
         }
         tab.SelectedNode = -1;
-        if (hadSelection && !string.IsNullOrEmpty(keepSelPath))
+        if (!string.IsNullOrEmpty(keepSelPath))
         {
             int mapped = result.FindNodeByPath(keepSelPath);
             if (mapped >= 0 && mapped < tab.View.Count && (tab.Filter.IsEmpty || tab.View.Excluded[mapped] == 0))
@@ -471,6 +507,8 @@ public sealed partial class MainWindow
         tab.NavBack.Clear();
         tab.LatestStatus = ComputeStatusAfterScan(tab);
         RefreshTabHeader(tab);
+        StartWatcher(tab);
+        EnsureWatchTimer();
         if (active)
         {
             SetScanningUi(false, null);

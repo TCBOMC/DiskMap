@@ -12,6 +12,7 @@ public sealed unsafe class ScanResult : IScanData, IDisposable
 
     public int Count { get; }
     public DmNode* NodePtr => _nodes;
+    public byte* PathsPtr => _paths;
     public DmResult Info { get; }
     public string RootPath { get; }
     public string RootName { get; }

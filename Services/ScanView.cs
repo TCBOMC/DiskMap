@@ -76,11 +76,12 @@ public sealed unsafe class ScanView
         for (int i = 0; i < count; i++)
         {
             DmNode n = np[i];
+            bool deleted = (n.Flags & MutableScanData.FlagDeleted) != 0;
             size[i] = n.Size;
             disk[i] = n.Disk;
             files[i] = n.FileCount;
+            _excluded[i] = deleted ? (byte)1 : (byte)0;
         }
-        Array.Clear(_excluded, 0, count);
     }
 
     public void ApplyFilter(FilterSpec spec)
@@ -119,6 +120,15 @@ public sealed unsafe class ScanView
         for (int i = 1; i < count; i++)
         {
             DmNode n = np[i];
+            if ((n.Flags & MutableScanData.FlagDeleted) != 0)
+            {
+                size[i] = 0;
+                disk[i] = 0;
+                files[i] = 0;
+                excl[i] = 1;
+                if (needInc) incDir[i] = 1;
+                continue;
+            }
             int parent = n.Parent;
             bool parentExcl = excl[parent] != 0;
             if (n.IsDir)
