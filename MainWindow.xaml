@@ -163,8 +163,9 @@
                 VerticalAlignment="Center" />
         </Grid>
 
-        <!-- 悬停详情浮层：位于主窗口级，可跨出分屏子容器，但仍限制在主窗口范围内 -->
-        <Grid
+        <!-- 悬停详情浮层：位于主窗口级，可跨出分屏子容器，但仍限制在主窗口范围内。
+             使用 Canvas 承载，子元素不参与主窗口网格测量，避免悬停移动触发整窗布局与画布重排 -->
+        <Canvas
             x:Name="HoverTipLayer"
             Grid.Row="0"
             Grid.RowSpan="3"

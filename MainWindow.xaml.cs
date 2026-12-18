@@ -34,7 +34,7 @@ public sealed partial class MainWindow : Window
     internal TreemapPalette Palette => _palette;
     internal ResourceDictionary RootResources => RootGrid.Resources;
     internal Grid HostRoot => RootGrid;
-    internal Grid HoverTipHost => HoverTipLayer;
+    internal Canvas HoverTipHost => HoverTipLayer;
 
     public MainWindow()
     {

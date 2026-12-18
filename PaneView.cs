@@ -1728,7 +1728,8 @@ internal sealed class PaneView
             x = Math.Clamp(x, minX, maxX);
             y = Math.Clamp(y, minY, maxY);
         }
-        HoverTip.Margin = new Thickness(x, y, 0, 0);
+        Microsoft.UI.Xaml.Controls.Canvas.SetLeft(HoverTip, x);
+        Microsoft.UI.Xaml.Controls.Canvas.SetTop(HoverTip, y);
     }
 
     private void HideHoverTip()
