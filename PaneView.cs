@@ -69,19 +69,6 @@ internal sealed class PaneView
 {
     private readonly MainWindow _host;
 
-    // 临时性能诊断
-    private static int _diagSeq;
-    private readonly int _diagId = System.Threading.Interlocked.Increment(ref _diagSeq);
-    private int _diagTicks;
-    private double _diagPollSum;
-    private double _diagPollMax;
-    private double _diagDrawSum;
-    private double _diagDrawMax;
-    private int _diagBoxesMax;
-    private int _diagSlowFrames;
-    private int _diagLastGc2 = GC.CollectionCount(2);
-    private TimeSpan _diagLastGcPause = GC.GetTotalPauseDuration();
-
     private bool _disposed;
     private bool _switchingText;
     private bool _pathSuggestSuppress;
@@ -138,8 +125,18 @@ internal sealed class PaneView
     private CanvasTextFormat _fmtFileLabel;
     private CanvasTextFormat _fmtCenter;
 
-    private DispatcherTimer _pollTimer;
+    // 刷新排程由独立后台线程驱动（到点后向 UI 线程投递一次刷新，完成后再排下一次）。
+    // 不使用 DispatcherTimer：高负载扫描时 WinUI 的 DispatcherTimer 在高 CPU 占用下会被延迟数百毫秒到数秒。
+    private sealed class PollPump
+    {
+        public Microsoft.UI.Dispatching.DispatcherQueue Queue;
+        public readonly System.Threading.AutoResetEvent Wake = new(false);
+        public readonly System.Threading.AutoResetEvent Done = new(false);
+        public volatile bool Stop;
+    }
+    private PollPump _pollPump;
     private double _pollIntervalMs = 100;
+    private double _pollWaitMs = 100;
     private DispatcherTimer _filterTimer;
     private DispatcherTimer _resizeTimer;
     private DispatcherTimer _watchTimer;
@@ -682,12 +679,7 @@ internal sealed class PaneView
     public void ApplyFps(int fps)
     {
         _pollIntervalMs = 1000.0 / Math.Max(1, fps);
-        if (_pollTimer != null && _pollTimer.IsEnabled)
-        {
-            _pollTimer.Stop();
-            _pollTimer.Interval = TimeSpan.FromMilliseconds(_pollIntervalMs);
-            _pollTimer.Start();
-        }
+        if (State.Scanning && _pollWaitMs > _pollIntervalMs) _pollWaitMs = _pollIntervalMs;
     }
 
     // ==================== 路径框 ====================
@@ -968,37 +960,75 @@ internal sealed class PaneView
 
     private void StartPollTimer()
     {
-        if (_pollTimer == null)
-        {
-            // 单次触发定时器：每次刷新完成后再决定下一次触发时机，刷新率仅作为上限
-            _pollTimer = new DispatcherTimer();
-            _pollTimer.Tick += (_, _) => OnPollTimerTick();
-        }
+        StopPollTimer();
         _pollIntervalMs = 1000.0 / Math.Max(1, _host.RefreshFps);
-        _pollTimer.Stop();
-        _pollTimer.Interval = TimeSpan.FromMilliseconds(_pollIntervalMs);
-        _pollTimer.Start();
+        _pollWaitMs = _pollIntervalMs;
+        var pump = new PollPump { Queue = _host.DispatcherQueue };
+        _pollPump = pump;
+        var t = new System.Threading.Thread(() => PollPumpLoop(pump))
+        {
+            IsBackground = true,
+            Name = "DiskMapPoll",
+            Priority = System.Threading.ThreadPriority.Normal,
+        };
+        t.Start();
     }
 
-    private void OnPollTimerTick()
+    private void StopPollTimer()
     {
-        // 先停掉，保证本次 UI 刷新完成前不会再有下一次触发堆积
-        _pollTimer?.Stop();
-        if (_disposed) return;
+        var pump = _pollPump;
+        _pollPump = null;
+        if (pump == null) return;
+        pump.Stop = true;
+        pump.Wake.Set();
+        pump.Done.Set();
+    }
+
+    private void PollPumpLoop(PollPump pump)
+    {
+        while (!pump.Stop)
+        {
+            int wait = (int)Math.Ceiling(_pollWaitMs);
+            if (wait < 1) wait = 1;
+            if (pump.Wake.WaitOne(wait)) { if (pump.Stop) return; }
+            if (pump.Stop) return;
+            if (!pump.Queue.TryEnqueue(() => OnPollTimerTick(pump)))
+            {
+                pump.Wake.WaitOne(5);
+                continue;
+            }
+            // 等本次 UI 刷新完成后再计算并等待下一次，保证不会堆积刷新请求
+            pump.Done.WaitOne();
+        }
+    }
+
+    private void OnPollTimerTick(PollPump pump)
+    {
+        if (!ReferenceEquals(pump, _pollPump) || pump.Stop) { pump.Done.Set(); return; }
+        if (_disposed)
+        {
+            StopPollTimer();
+            pump.Done.Set();
+            return;
+        }
         var swCycle = Stopwatch.StartNew();
         PollTick();
-        if (_disposed || !State.Scanning || _pollTimer == null) return;
+        if (_disposed || !State.Scanning)
+        {
+            StopPollTimer();
+            pump.Done.Set();
+            return;
+        }
         // 刷新率作为上限：一次刷新耗时短于最小间隔则补足等待，已经超时则立即进行下一次
         double remain = _pollIntervalMs - swCycle.Elapsed.TotalMilliseconds;
         if (remain < 1) remain = 1;
-        _pollTimer.Interval = TimeSpan.FromMilliseconds(remain);
-        _pollTimer.Start();
+        _pollWaitMs = remain;
+        pump.Done.Set();
     }
 
     private void PollTick()
     {
         if (_disposed) return;
-        var swTick = Stopwatch.StartNew();
         try
         {
             PollOnce();
@@ -1008,31 +1038,6 @@ internal sealed class PaneView
             CrashLog.Write("PollTimer_Tick", ex);
             Abort("扫描失败");
             _host.ShowMessage("扫描后处理失败", ex.Message, InfoBarSeverity.Error);
-        }
-        if (!State.Scanning && _pollTimer != null && _pollTimer.IsEnabled) _pollTimer.Stop();
-        double tickMs = PerfDiag.Ms(swTick);
-        if (State.Scanning)
-        {
-            _diagTicks++;
-            _diagPollSum += tickMs;
-            if (tickMs > _diagPollMax) _diagPollMax = tickMs;
-            if (tickMs > 60)
-            {
-                _diagSlowFrames++;
-                PerfDiag.Write($"p{_diagId} SLOW TICK ms={tickMs:0.0} nodes={(State.View != null ? State.View.Count : 0)}");
-            }
-            if (_diagTicks % 25 == 0)
-            {
-                int gc2 = GC.CollectionCount(2);
-                var pause = GC.GetTotalPauseDuration();
-                PerfDiag.Write(
-                    $"p{_diagId} STAT ticks={_diagTicks} pollAvg={_diagPollSum / _diagTicks:0.0} pollMax={_diagPollMax:0.0} " +
-                    $"drawAvg={_diagDrawSum / Math.Max(1, _diagTicks):0.0} drawMax={_diagDrawMax:0.0} boxesMax={_diagBoxesMax} " +
-                    $"slowTicks={_diagSlowFrames} gc2=+{gc2 - _diagLastGc2} gcPause=+{(pause - _diagLastGcPause).TotalMilliseconds:0}ms " +
-                    $"nodes={(State.View != null ? State.View.Count : 0)} mem={GC.GetTotalMemory(false) / (1024 * 1024)}MB");
-                _diagLastGc2 = gc2;
-                _diagLastGcPause = pause;
-            }
         }
     }
 
@@ -1058,21 +1063,12 @@ internal sealed class PaneView
         }
         if (p.State == DmNative.StateRunning)
         {
-            double liveMs = 0, syncMs = 0, layoutMs = 0;
-            int added = 0;
             if (State.Live != null && State.View != null)
             {
-                long t0 = Stopwatch.GetTimestamp();
-                bool got = State.Session.RefreshLive(State.Live, out double nativeMs, out double appendMs);
-                long t1 = Stopwatch.GetTimestamp();
-                liveMs = (t1 - t0) * 1000.0 / Stopwatch.Frequency;
-                int before = State.View.Count;
+                bool got = State.Session.RefreshLive(State.Live);
                 if (got && State.Live.Count > State.View.Count)
                 {
                     State.View.SyncLive();
-                    long t2 = Stopwatch.GetTimestamp();
-                    syncMs = (t2 - t1) * 1000.0 / Stopwatch.Frequency;
-                    added = State.View.Count - before;
                     if (State.View.Count > 0)
                     {
                         if (State.ViewRoot >= State.View.Count || State.View.Excluded[State.ViewRoot] != 0)
@@ -1085,18 +1081,10 @@ internal sealed class PaneView
                         {
                             State.SelectedNode = -1;
                         }
-                        long t3 = Stopwatch.GetTimestamp();
                         RebuildLayout();
-                        layoutMs = (Stopwatch.GetTimestamp() - t3) * 1000.0 / Stopwatch.Frequency;
                         UpdateNavButtons();
                         UpdateStatusRightView();
                     }
-                }
-                if (liveMs > 20 || syncMs > 20 || layoutMs > 20)
-                {
-                    PerfDiag.Write(
-                        $"p{_diagId} LIVE poll={p.ElapsedMs}ms live={liveMs:0.0}(native={nativeMs:0.0},append={appendMs:0.0}) " +
-                        $"sync={syncMs:0.0} layout={layoutMs:0.0} added={added} nodes={State.View.Count} boxes={_layout.Boxes.Count}");
                 }
             }
             State.LatestStatus =
@@ -1130,9 +1118,7 @@ internal sealed class PaneView
         State.PendingViewRootPath = null;
         State.PendingSelectPath = null;
 
-        var swFinish = Stopwatch.StartNew();
         ScanResult nativeResult = State.Session.TakeResult();
-        double takeMs = PerfDiag.Ms(swFinish);
         State.Session.Dispose();
         State.Session = null;
         if (nativeResult == null)
@@ -1144,15 +1130,12 @@ internal sealed class PaneView
         MutableScanData result;
         try
         {
-            long tf0 = Stopwatch.GetTimestamp();
             result = MutableScanData.FromScanResult(nativeResult);
-            PerfDiag.Write($"p{_diagId} FINISH take={takeMs:0.0} fromResult={(Stopwatch.GetTimestamp() - tf0) * 1000.0 / Stopwatch.Frequency:0.0} nodes={nativeResult.Count}");
         }
         finally
         {
             nativeResult.Dispose();
         }
-        long tv0 = Stopwatch.GetTimestamp();
         if (State.Live != null)
         {
             State.Live.Dispose();
@@ -1184,10 +1167,7 @@ internal sealed class PaneView
         _host.NotifyPaneTitle(this);
         StartWatcher();
         SetScanningUi(false, null);
-        long tl0 = Stopwatch.GetTimestamp();
         RebuildLayout();
-        double finalLayoutMs = (Stopwatch.GetTimestamp() - tl0) * 1000.0 / Stopwatch.Frequency;
-        PerfDiag.Write($"p{_diagId} FINISH viewBuild={(tv0 > 0 ? (tl0 - tv0) * 1000.0 / Stopwatch.Frequency : 0):0.0} rebuild={finalLayoutMs:0.0} totalFinish={PerfDiag.Ms(swFinish):0.0}ms");
         UpdateNavButtons();
         UpdateStatusAfterScan();
         _host.SaveLastFilter(State.FilterText);
@@ -1595,31 +1575,17 @@ internal sealed class PaneView
 
     private void Canvas_Draw(CanvasControl sender, CanvasDrawEventArgs args)
     {
-        var sw = Stopwatch.StartNew();
-        int boxes = 0;
-        bool rebuilt = false;
         try
         {
-            Canvas_DrawCore(sender, args, out boxes, out rebuilt);
+            Canvas_DrawCore(sender, args);
         }
         catch (Exception)
         {
         }
-        double ms = PerfDiag.Ms(sw);
-        if (ms > 35 || rebuilt)
-        {
-            PerfDiag.Write($"p{_diagId} DRAW ms={ms:0.0} boxes={boxes} rebuilt={(rebuilt ? 1 : 0)} size={sender.ActualWidth:0}x{sender.ActualHeight:0} nodes={(State.View != null ? State.View.Count : 0)}");
-        }
-        if (boxes > _diagBoxesMax) _diagBoxesMax = boxes;
-        if (ms > 35) _diagSlowFrames++;
-        _diagDrawSum += ms;
-        if (ms > _diagDrawMax) _diagDrawMax = ms;
     }
 
-    private void Canvas_DrawCore(CanvasControl sender, CanvasDrawEventArgs args, out int boxCount, out bool rebuilt)
+    private void Canvas_DrawCore(CanvasControl sender, CanvasDrawEventArgs args)
     {
-        boxCount = 0;
-        rebuilt = false;
         var ds = args.DrawingSession;
         var pal = _host.Palette ?? TreemapPalette.Create(_host.IsDarkTheme());
         float w = (float)sender.ActualWidth;
@@ -1629,14 +1595,10 @@ internal sealed class PaneView
         // 画布尺寸与布局尺寸不一致（分屏/缩放过程中）时立即按当前尺寸重建，避免旧尺寸的布局出现空隙或溢出
         if (w >= 8f && h >= 8f && (Math.Abs(w - _layoutW) > 0.5f || Math.Abs(h - _layoutH) > 0.5f))
         {
-            var swb = Stopwatch.StartNew();
             _layout.Build(State.View, State.ViewRoot, w, h);
             _layoutW = w;
             _layoutH = h;
             _hoverBoxIndex = -1;
-            rebuilt = true;
-            double bms = PerfDiag.Ms(swb);
-            if (bms > 5) PerfDiag.Write($"p{_diagId} DRAWL_BOXES ms={bms:0.0} boxes={_layout.Boxes.Count} w={w:0} h={h:0}");
         }
         if (_layout.Boxes.Count == 0)
         {
@@ -1645,7 +1607,6 @@ internal sealed class PaneView
         }
         EnsureFormats();
         var boxes = _layout.Boxes;
-        boxCount = boxes.Count;
         for (int i = 0; i < boxes.Count; i++)
         {
             DrawBox(ds, boxes[i], pal);
@@ -2305,7 +2266,7 @@ internal sealed class PaneView
             _filterTimer.Stop();
             _resizeTimer.Stop();
             _watchTimer.Stop();
-            _pollTimer?.Stop();
+            StopPollTimer();
             StopWatcher();
             if (State.Session != null)
             {

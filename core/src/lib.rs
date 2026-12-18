@@ -429,7 +429,22 @@ fn scan_dir(dir: &str, cluster: u64, cancelled: &AtomicBool) -> DirScan {
     DirScan { entries, totals }
 }
 
+#[cfg(windows)]
+fn set_below_normal_priority() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentThread() -> *mut core::ffi::c_void;
+        fn SetThreadPriority(h: *mut core::ffi::c_void, p: i32) -> i32;
+    }
+    // THREAD_PRIORITY_BELOW_NORMAL = -1：扫描线程让出 CPU 给 UI/定时线程，避免高负载下界面刷新被拖到数百毫秒乃至数秒
+    unsafe { SetThreadPriority(GetCurrentThread(), -1); }
+}
+
+#[cfg(not(windows))]
+fn set_below_normal_priority() {}
+
 fn worker(sh: Arc<ScanShared>, cluster: u64) {
+    set_below_normal_priority();
     loop {
         if sh.cancelled.load(Ordering::Relaxed) {
             break;
@@ -651,6 +666,7 @@ fn build_tree(live: LiveState) -> (ScanOutput, u64, u64, u64, u64) {
 }
 
 fn run_scan(handle: Arc<DmHandle>, root: String, n_threads: usize) {
+    set_below_normal_priority();
     let t0 = Instant::now();
     let shared = handle.shared.clone();
     let cluster = handle.cluster;
