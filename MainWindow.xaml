@@ -180,8 +180,11 @@
             <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                 <Button
                     x:Name="BackButton"
-                    Width="36"
+                    Width="32"
                     Height="32"
+                    Padding="0"
+                    HorizontalContentAlignment="Center"
+                    VerticalContentAlignment="Center"
                     IsEnabled="False"
                     Click="BackButton_Click"
                     ToolTipService.ToolTip="后退">
@@ -189,8 +192,11 @@
                 </Button>
                 <Button
                     x:Name="UpButton"
-                    Width="36"
+                    Width="32"
                     Height="32"
+                    Padding="0"
+                    HorizontalContentAlignment="Center"
+                    VerticalContentAlignment="Center"
                     IsEnabled="False"
                     Click="UpButton_Click"
                     ToolTipService.ToolTip="上一级文件夹">
@@ -198,8 +204,11 @@
                 </Button>
                 <Button
                     x:Name="HomeButton"
-                    Width="36"
+                    Width="32"
                     Height="32"
+                    Padding="0"
+                    HorizontalContentAlignment="Center"
+                    VerticalContentAlignment="Center"
                     IsEnabled="False"
                     Click="HomeButton_Click"
                     ToolTipService.ToolTip="返回扫描根目录">
