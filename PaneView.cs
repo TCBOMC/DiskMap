@@ -2306,7 +2306,7 @@ internal sealed class PaneView
             btn.Click += (_, _) => { flyout.Hide(); action(); };
             panel.Children.Add(btn);
         }
-        if (isDir) AddRow("\uE8A3", "放大查看", () => NavigateTo(node, true));
+        if (isDir && single) AddRow("\uE8A3", "放大查看", () => NavigateTo(node, true));
         AddRow("\uE838", isDir ? "在资源管理器中打开" : "在资源管理器中显示", () => OpenSelectedInExplorer());
         AddRow("\uE8C8", "复制路径", () => CopyNodePaths(opNodes));
         panel.Children.Add(new Border { Style = dividerStyle });
