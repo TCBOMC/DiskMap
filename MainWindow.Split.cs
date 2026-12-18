@@ -300,7 +300,7 @@ public sealed partial class MainWindow
         if (index < 0) return;
         parent.Children.RemoveAt(index);
 
-        FrameworkElement newVisual = CreatePlaceholderLeaf();
+        FrameworkElement newVisual = CreateNewPageLeaf();
         var splitPanel = new Grid();
         if (side == SnapSide.Left || side == SnapSide.Right)
         {
@@ -335,7 +335,7 @@ public sealed partial class MainWindow
         splitPanel.Children.Add(leaf.Visual);
         splitPanel.Children.Add(newVisual);
         parent.Children.Insert(index, splitPanel);
-        _splitLeaves[newVisual] = new SplitLeaf { Visual = newVisual, IsPlaceholder = true };
+        _splitLeaves[newVisual] = new SplitLeaf { Visual = newVisual, IsPlaceholder = false };
     }
 
     private Border CreatePaneShell()
@@ -349,32 +349,10 @@ public sealed partial class MainWindow
         };
     }
 
-    private FrameworkElement CreatePlaceholderLeaf()
+    private FrameworkElement CreateNewPageLeaf()
     {
         var shell = CreatePaneShell();
-        var icon = new FontIcon { Glyph = "\uE710", FontSize = 52 };
-        var button = new Button
-        {
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            VerticalAlignment = VerticalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            Content = icon,
-            Background = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0)),
-            BorderThickness = new Thickness(0),
-            Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(8),
-        };
-        ToolTipService.SetToolTip(button, "新建页面");
-        button.Click += (_, _) =>
-        {
-            if (ReferenceEquals(shell.Child, button))
-            {
-                shell.Child = CreateEmptyPageContent();
-                if (_splitLeaves.TryGetValue(shell, out var lf)) lf.IsPlaceholder = false;
-            }
-        };
-        shell.Child = button;
+        shell.Child = CreateEmptyPageContent();
         return shell;
     }
 

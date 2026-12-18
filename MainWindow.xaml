@@ -384,7 +384,7 @@
             </Border>
             </Grid>
 
-            <!-- 分屏贴靠预览：半透明圆角矩形 -->
+            <!-- 分屏贴靠预览：悬停时直接显示新页（加号页）的样式 -->
             <Border
                 x:Name="SnapPreview"
                 Visibility="Collapsed"
@@ -392,9 +392,15 @@
                 HorizontalAlignment="Left"
                 VerticalAlignment="Top"
                 CornerRadius="8"
-                Background="#3860CDFF"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                 BorderBrush="#CC60CDFF"
-                BorderThickness="2" />
+                BorderThickness="2">
+                <FontIcon
+                    Glyph="&#xE710;"
+                    FontSize="52"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center" />
+            </Border>
 
             <!-- 分屏模式输入层：拦截点击以确认/取消贴靠 -->
             <Grid
