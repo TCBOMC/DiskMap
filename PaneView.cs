@@ -90,7 +90,6 @@ internal sealed class PaneView
     public TextBox FilterBox { get; }
     public Button ScanButton { get; }
     public Button CancelButton { get; }
-    public Button SettingsButton { get; }
 
     // 内容区
     private readonly Grid _contentGrid;
@@ -158,7 +157,7 @@ internal sealed class PaneView
         };
         toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        for (int i = 0; i < 5; i++) toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        for (int i = 0; i < 4; i++) toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var navPanel = new StackPanel
         {
@@ -245,12 +244,6 @@ internal sealed class PaneView
         };
         Grid.SetColumn(CancelButton, 5);
         toolbar.Children.Add(CancelButton);
-
-        SettingsButton = MakeToolbarButton("\uE713", 15, "设置与导出");
-        SettingsButton.Width = 40;
-        SettingsButton.Click += (_, _) => _host.ShowSettingsMenu(SettingsButton);
-        Grid.SetColumn(SettingsButton, 6);
-        toolbar.Children.Add(SettingsButton);
 
         Grid.SetRow(toolbar, 0);
         Root.Children.Add(toolbar);

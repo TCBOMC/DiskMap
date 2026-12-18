@@ -60,6 +60,56 @@
                     </Setter.Value>
                 </Setter>
             </Style>
+            <!-- 标题栏系统按钮样式：与右上角最小化/最大化/关闭按钮一致（46x32、直角、透明底、悬停浅色填充） -->
+            <Style x:Key="TitleBarButtonStyle" TargetType="Button">
+                <Setter Property="Width" Value="46" />
+                <Setter Property="Height" Value="32" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="CornerRadius" Value="0" />
+                <Setter Property="Background" Value="{ThemeResource SubtleFillColorTransparentBrush}" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource SubtleFillColorTransparentBrush}" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="UseSystemFocusVisuals" Value="False" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <ContentPresenter
+                                x:Name="ContentPresenter"
+                                Background="{TemplateBinding Background}"
+                                Foreground="{TemplateBinding Foreground}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                Content="{TemplateBinding Content}"
+                                Padding="{TemplateBinding Padding}"
+                                HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="ContentPresenter.Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="ContentPresenter.Background" Value="{ThemeResource SubtleFillColorTertiaryBrush}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled" />
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                            </ContentPresenter>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
             <Style x:Key="NodeContextFlyoutPresenterStyle" TargetType="FlyoutPresenter">
                 <Setter Property="Padding" Value="0" />
                 <Setter Property="MinWidth" Value="0" />
@@ -78,6 +128,8 @@
                 <Setter Property="VerticalAlignment" Value="Center" />
                 <Setter Property="Background" Value="{ThemeResource DividerStrokeColorDefaultBrush}" />
             </Style>
+            <x:Double x:Key="TitleBarMinDragRegionWidth">0</x:Double>
+            <VerticalAlignment x:Key="TitleBarRightHeaderVerticalAlignment">Top</VerticalAlignment>
         </Grid.Resources>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -105,6 +157,19 @@
                     TabCloseRequested="Tabs_TabCloseRequested"
                     SelectionChanged="Tabs_SelectionChanged" />
             </TitleBar.LeftHeader>
+            <TitleBar.RightHeader>
+                <Button
+                    x:Name="SettingsButton"
+                    Style="{StaticResource TitleBarButtonStyle}"
+                    VerticalAlignment="Top"
+                    Click="SettingsButton_Click"
+                    ToolTipService.ToolTip="设置与导出">
+                    <PathIcon
+                        Width="12"
+                        Height="8"
+                        Data="M0,0.55 A0.55,0.55 0 0 1 0.55,0 H11.45 A0.55,0.55 0 0 1 11.45,1.1 H0.55 A0.55,0.55 0 0 1 0,0.55 Z M0,4 A0.55,0.55 0 0 1 0.55,3.45 H11.45 A0.55,0.55 0 0 1 11.45,4.55 H0.55 A0.55,0.55 0 0 1 0,4 Z M0,7.45 A0.55,0.55 0 0 1 0.55,6.9 H11.45 A0.55,0.55 0 0 1 11.45,8 H0.55 A0.55,0.55 0 0 1 0,7.45 Z" />
+                </Button>
+            </TitleBar.RightHeader>
         </TitleBar>
 
         <!-- 主区域：分屏容器宿主，每个叶容器承载一个完整面板（工具栏 + 树图） -->

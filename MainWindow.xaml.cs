@@ -23,6 +23,7 @@ public sealed partial class MainWindow : Window
     private uint _scanThreads;
     private int _refreshFps;
     private bool _initialized;
+    private bool _titleBarRootHooked;
     private readonly DispatcherTimer _messageTimer;
     private MenuFlyout _settingsMenu;
     private readonly Dictionary<int, ToggleMenuFlyoutItem> _threadItems = new();
@@ -54,6 +55,7 @@ public sealed partial class MainWindow : Window
 
         RootGrid.ActualThemeChanged += RootGrid_ActualThemeChanged;
         RootGrid.Loaded += RootGrid_Loaded;
+        AppTitleBar.SizeChanged += (_, _) => FixTitleBarPadding();
         Closed += MainWindow_Closed;
 
         _messageTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
@@ -126,6 +128,13 @@ public sealed partial class MainWindow : Window
 
     private void RootGrid_Loaded(object sender, RoutedEventArgs e)
     {
+        FixTitleBarPadding();
+        ApplyCaptionButtonColors();
+        if (!_titleBarRootHooked && RootGrid.XamlRoot != null)
+        {
+            _titleBarRootHooked = true;
+            RootGrid.XamlRoot.Changed += (_, _) => FixTitleBarPadding();
+        }
         if (_initialized) return;
         _initialized = true;
         if (!string.IsNullOrWhiteSpace(App.StartupPath))
@@ -142,8 +151,64 @@ public sealed partial class MainWindow : Window
 
     internal bool IsDarkTheme() => RootGrid.ActualTheme == ElementTheme.Dark;
 
+    private void FixTitleBarPadding()
+    {
+        try
+        {
+            // WinUI TitleBar 模板的右侧占位列直接使用了物理像素的 RightInset，
+            // 在高 DPI 下会比系统标题栏按钮实际宽度多出一截；这里换算成逻辑像素，
+            // 让 RightHeader 紧贴最小化按钮左侧。
+            double scale = RootGrid.XamlRoot?.RasterizationScale ?? 1.0;
+            if (scale <= 0) scale = 1.0;
+            double logical = AppWindow.TitleBar.RightInset / scale;
+            if (logical < 0) return;
+            Microsoft.UI.Xaml.DependencyObject d = SettingsButton;
+            while (d != null)
+            {
+                if (d is Grid g && g.Name == "PART_LayoutRoot" && g.ColumnDefinitions.Count >= 12)
+                {
+                    var col = g.ColumnDefinitions[11];
+                    if (Math.Abs(col.Width.Value - logical) > 0.5)
+                        col.Width = new GridLength(logical);
+                    break;
+                }
+                d = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(d);
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private void ApplyCaptionButtonColors()
+    {
+        try
+        {
+            var tb = AppWindow.TitleBar;
+            // 系统绘制的标题栏按钮默认悬停色未公开透明度，与 XAML 按钮不一致。
+            // 通过 AppWindowTitleBar（ExtendsContentIntoTitleBar=true 时支持 alpha）
+            // 显式指定同一组 WinUI 主题资源颜色：
+            // 浅色 SubtleFillColorSecondary #09000000 / SubtleFillColorTertiary #06000000
+            // 深色 SubtleFillColorSecondary #0FFFFFFF / SubtleFillColorTertiary #0AFFFFFF
+            bool dark = IsDarkTheme();
+            var transparent = Windows.UI.Color.FromArgb(0, 0, 0, 0);
+            tb.ButtonBackgroundColor = transparent;
+            tb.ButtonInactiveBackgroundColor = transparent;
+            tb.ButtonHoverBackgroundColor = dark
+                ? Windows.UI.Color.FromArgb(0x0F, 255, 255, 255)
+                : Windows.UI.Color.FromArgb(0x09, 0, 0, 0);
+            tb.ButtonPressedBackgroundColor = dark
+                ? Windows.UI.Color.FromArgb(0x0A, 255, 255, 255)
+                : Windows.UI.Color.FromArgb(0x06, 0, 0, 0);
+        }
+        catch
+        {
+        }
+    }
+
     private void RootGrid_ActualThemeChanged(FrameworkElement sender, object args)
     {
+        ApplyCaptionButtonColors();
         _palette = TreemapPalette.Create(IsDarkTheme());
         ApplyToastAppearance();
         UpdateLegend();
@@ -327,6 +392,11 @@ public sealed partial class MainWindow : Window
         UpdateThreadMenuChecks();
         UpdateFpsMenuChecks();
         UpdateThemeMenuChecks();
+    }
+
+    private void SettingsButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement anchor) ShowSettingsMenu(anchor);
     }
 
     internal void ShowSettingsMenu(FrameworkElement anchor)
