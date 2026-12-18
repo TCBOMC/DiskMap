@@ -221,24 +221,69 @@ public sealed partial class MainWindow
         double ch = TreemapCanvas.ActualHeight;
         double tw = double.IsNaN(HoverTip.Width) ? 372 : HoverTip.Width;
         double th = _hoverTipHeight > 0 ? _hoverTipHeight : HoverTip.ActualHeight;
-        // Always keep the tip at the pointer's lower-right; when an axis runs out of space,
-        // stick to that canvas edge (clamp) instead of flipping to the opposite side.
-        double rawX = _hoverPos.X + gap;
-        double rawY = _hoverPos.Y + gap;
-        double maxX = cw - tw - edge;
-        double maxY = ch - th - edge;
-        bool clampR = rawX > maxX;
-        bool clampB = rawY > maxY;
-        double x = Math.Min(rawX, maxX);
-        double y = Math.Min(rawY, maxY);
-        x = Math.Max(edge, x);
-        y = Math.Max(edge, y);
+        double px = _hoverPos.X;
+        double py = _hoverPos.Y;
+        double minX = edge;
+        double minY = edge;
+        double maxX = Math.Max(minX, cw - tw - edge);
+        double maxY = Math.Max(minY, ch - th - edge);
+
+        // Candidate placements in priority order: bottom-right, top-right, bottom-left, top-left.
+        // dx = +1 right / -1 left, dy = +1 below / -1 above.
+        ReadOnlySpan<(int dx, int dy, string tag)> dirs = new[]
+        {
+            (1, 1, "BR"), (1, -1, "TR"), (-1, 1, "BL"), (-1, -1, "TL"),
+        };
+        double x = 0;
+        double y = 0;
+        string chosen = "";
+        bool fallback = false;
+        bool placed = false;
+        for (int i = 0; i < dirs.Length; i++)
+        {
+            var d = dirs[i];
+            double cx = d.dx > 0 ? px + gap : px - gap - tw;
+            double cy = d.dy > 0 ? py + gap : py - gap - th;
+            if (cx >= minX && cx <= maxX && cy >= minY && cy <= maxY)
+            {
+                x = cx;
+                y = cy;
+                chosen = d.tag;
+                placed = true;
+                break;
+            }
+        }
+        if (!placed)
+        {
+            // Nothing fits (e.g. a tiny window): pick the quadrant with the largest available area.
+            fallback = true;
+            double bestScore = double.NegativeInfinity;
+            int best = 0;
+            for (int i = 0; i < dirs.Length; i++)
+            {
+                var d = dirs[i];
+                double availW = d.dx > 0 ? cw - px : px;
+                double availH = d.dy > 0 ? ch - py : py;
+                double score = Math.Max(0, availW) * Math.Max(0, availH);
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    best = i;
+                }
+            }
+            var bd = dirs[best];
+            chosen = bd.tag;
+            x = bd.dx > 0 ? px + gap : px - gap - tw;
+            y = bd.dy > 0 ? py + gap : py - gap - th;
+            x = Math.Clamp(x, minX, maxX);
+            y = Math.Clamp(y, minY, maxY);
+        }
         HoverTip.Margin = new Thickness(x, y, 0, 0);
         HoverLog(
-            $"place[{source}] ptr=({_hoverPos.X:0.0},{_hoverPos.Y:0.0}) canvas=({cw:0.0}x{ch:0.0}) " +
-            $"tip=(w{tw:0.0},h{th:0.0},actualH{HoverTip.ActualHeight:0.0}) want=({rawX:0.0},{rawY:0.0}) " +
-            $"pos=({x:0.0},{y:0.0}) clampR={clampR} clampB={clampB} " +
-            $"maxPos=({maxX:0.0},{maxY:0.0}) spaceR={cw - rawX:0.0} spaceB={ch - rawY:0.0} idx={_hoverBoxIndex}");
+            $"place[{source}] ptr=({px:0.0},{py:0.0}) canvas=({cw:0.0}x{ch:0.0}) " +
+            $"tip=(w{tw:0.0},h{th:0.0},actualH{HoverTip.ActualHeight:0.0}) " +
+            $"pos=({x:0.0},{y:0.0}) side={chosen} fallback={fallback} " +
+            $"maxPos=({maxX:0.0},{maxY:0.0}) idx={_hoverBoxIndex}");
     }
 
     private void HideHoverTip()
