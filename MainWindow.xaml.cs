@@ -138,6 +138,7 @@ public sealed partial class MainWindow : Window
         FixTitleBarPadding();
         UpdateTabStripBackdrop();
         TitleBarHelper.ApplySystemThemeToCaptionButtons(this, RootGrid.ActualTheme);
+        RefreshTitleBarDragRegions();
         if (!_titleBarRootHooked && RootGrid.XamlRoot != null)
         {
             _titleBarRootHooked = true;
@@ -154,6 +155,22 @@ public sealed partial class MainWindow : Window
                 pane.SetInputTexts(path, pane.FilterBox.Text ?? string.Empty);
                 DispatcherQueue.TryEnqueue(() => pane.StartScan(path));
             }
+        }
+    }
+
+    // WinUI TitleBar 仅在自身尺寸/属性变化时重算 Passthrough（可交互）区域：
+    // 左侧标签条宽度变化或右侧占位列宽度被修改后，旧的 Passthrough 矩形会残留在空白处，
+    // 导致原本应该可拖动的标题栏区域无法拖动窗口。切换一个无关的布尔属性触发其内部重算。
+    private bool _titleBarDragNudge;
+    private void RefreshTitleBarDragRegions()
+    {
+        try
+        {
+            _titleBarDragNudge = !_titleBarDragNudge;
+            AppTitleBar.IsBackButtonEnabled = _titleBarDragNudge;
+        }
+        catch
+        {
         }
     }
 
@@ -177,7 +194,10 @@ public sealed partial class MainWindow : Window
                 {
                     var col = g.ColumnDefinitions[11];
                     if (Math.Abs(col.Width.Value - logical) > 0.5)
+                    {
                         col.Width = new GridLength(logical);
+                        RefreshTitleBarDragRegions();
+                    }
                     break;
                 }
                 d = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(d);
@@ -296,6 +316,7 @@ public sealed partial class MainWindow : Window
                 }
                 TabStripLines.Data = lines;
             }
+            RefreshTitleBarDragRegions();
         }
         catch
         {
