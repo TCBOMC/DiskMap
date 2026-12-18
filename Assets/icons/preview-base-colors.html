@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>DiskMap 文件夹图标 · 底色方案</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 30px 24px 40px; font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif; background: #f3f3f3; color: #1b1b1b; }
+  h1 { font-size: 22px; font-weight: 600; margin: 0 0 6px; }
+  .sub { color: #666; font-size: 13px; margin-bottom: 24px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 18px; }
+  .card { background: #fff; border: 1px solid #e3e3e3; border-radius: 12px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,.05); }
+  .row { display: flex; align-items: center; justify-content: center; gap: 24px; padding: 22px 16px 16px; }
+  .row.light { background: #f2f2f2; }
+  .row.dark { background: #202020; border-top: 1px solid #333; }
+  .col { text-align: center; }
+  .col .cap { font-size: 11.5px; color: #888; margin-bottom: 8px; }
+  .row.dark .cap { color: #aaa; }
+  .col img { width: 140px; height: 140px; display: block; }
+  .sizes { display: flex; align-items: flex-end; justify-content: center; gap: 12px; padding: 12px 16px 16px; background: #fafafa; border-top: 1px solid #eee; }
+  .row.dark + .sizes { background: #262626; border-top: 1px solid #333; }
+  .sizes .s { text-align: center; }
+  .sizes .s span { display: block; font-size: 10px; color: #999; margin-bottom: 4px; }
+  .meta { padding: 12px 16px 14px; border-top: 1px solid #eee; }
+  .name { font-size: 14.5px; font-weight: 600; }
+  .name em { font-style: normal; font-size: 11px; font-weight: 600; color: #4f41d8; background: #eceafb; border-radius: 999px; padding: 2px 8px; margin-left: 8px; vertical-align: 2px; }
+  .name em.solid { color: #0a6b4f; background: #e3f5ed; }
+  .desc { font-size: 12px; color: #666; margin-top: 4px; }
+  .file { font-size: 11px; color: #999; font-family: Consolas, monospace; margin-top: 5px; }
+</style>
+</head>
+<body>
+  <h1>DiskMap 文件夹图标 · 底色方案</h1>
+  <div class="sub">保持 alt-03 的单路径文件夹几何与三块树图矩形不变，仅替换底色。3 个纯色 + 3 个渐变（渐变取色参照系统三种：金 / 灰 / 蓝绿），另附原版对照。每组含浅色 / 深色背景与 48/32/24/16 px 实尺寸。</div>
+  <div class="grid">
+
+    <div class="card">
+      <div class="row light"><div class="col"><img src="alt-03-folder.svg" alt=""></div></div>
+      <div class="row dark"><div class="col"><img src="alt-03-folder.svg" alt=""></div></div>
+      <div class="meta"><div class="name">原版对照 <em>深紫渐变</em></div><div class="desc">#2C2758 → #1B1838</div><div class="file">alt-03-folder.svg</div></div>
+    </div>
+
+    <div class="card">
+      <div class="row light"><div class="col"><img src="alt-13-folder-solid-indigo.svg" alt=""></div></div>
+      <div class="row dark"><div class="col"><img src="alt-13-folder-solid-indigo.svg" alt=""></div></div>
+      <div class="sizes">
+        <div class="s"><span>48</span><img src="alt-13-folder-solid-indigo.svg" width="48" height="48" alt=""></div>
+        <div class="s"><span>32</span><img src="alt-13-folder-solid-indigo.svg" width="32" height="32" alt=""></div>
+        <div class="s"><span>24</span><img src="alt-13-folder-solid-indigo.svg" width="24" height="24" alt=""></div>
+        <div class="s"><span>16</span><img src="alt-13-folder-solid-indigo.svg" width="16" height="16" alt=""></div>
+      </div>
+      <div class="meta"><div class="name">纯色 · 深靛 <em class="solid">纯色</em></div><div class="desc">#3730A3</div><div class="file">alt-13-folder-solid-indigo.svg</div></div>
+    </div>
+
+    <div class="card">
+      <div class="row light"><div class="col"><img src="alt-14-folder-solid-slate.svg" alt=""></div></div>
+      <div class="row dark"><div class="col"><img src="alt-14-folder-solid-slate.svg" alt=""></div></div>
+      <div class="sizes">
+        <div class="s"><span>48</span><img src="alt-14-folder-solid-slate.svg" width="48" height="48" alt=""></div>
+        <div class="s"><span>32</span><img src="alt-14-folder-solid-slate.svg" width="32" height="32" alt=""></div>
+        <div class="s"><span>24</span><img src="alt-14-folder-solid-slate.svg" width="24" height="24" alt=""></div>
+        <div class="s"><span>16</span><img src="alt-14-folder-solid-slate.svg" width="16" height="16" alt=""></div>
+      </div>
+      <div class="meta"><div class="name">纯色 · 石板灰 <em class="solid">纯色</em></div><div class="desc">#475569</div><div class="file">alt-14-folder-solid-slate.svg</div></div>
+    </div>
+
+    <div class="card">
+      <div class="row light"><div class="col"><img src="alt-15-folder-solid-blue.svg" alt=""></div></div>
+      <div class="row dark"><div class="col"><img src="alt-15-folder-solid-blue.svg" alt=""></div></div>
+      <div class="sizes">
+        <div class="s"><span>48</span><img src="alt-15-folder-solid-blue.svg" width="48" height="48" alt=""></div>
+        <div class="s"><span>32</span><img src="alt-15-folder-solid-blue.svg" width="32" height="32" alt=""></div>
+        <div class="s"><span>24</span><img src="alt-15-folder-solid-blue.svg" width="24" height="24" alt=""></div>
+        <div class="s"><span>16</span><img src="alt-15-folder-solid-blue.svg" width="16" height="16" alt=""></div>
+      </div>
+      <div class="meta"><div class="name">纯色 · 亮蓝 <em class="solid">纯色</em></div><div class="desc">#2563EB</div><div class="file">alt-15-folder-solid-blue.svg</div></div>
+    </div>
+
+    <div class="card">
+      <div class="row light"><div class="col"><img src="alt-16-folder-gold-grad.svg" alt=""></div></div>
+      <div class="row dark"><div class="col"><img src="alt-16-folder-gold-grad.svg" alt=""></div></div>
+      <div class="sizes">
+        <div class="s"><span>48</span><img src="alt-16-folder-gold-grad.svg" width="48" height="48" alt=""></div>
+        <div class="s"><span>32</span><img src="alt-16-folder-gold-grad.svg" width="32" height="32" alt=""></div>
+        <div class="s"><span>24</span><img src="alt-16-folder-gold-grad.svg" width="24" height="24" alt=""></div>
+        <div class="s"><span>16</span><img src="alt-16-folder-gold-grad.svg" width="16" height="16" alt=""></div>
+      </div>
+      <div class="meta"><div class="name">渐变 · 金 <em>渐变</em></div><div class="desc">#FBC02A → #E8A32C</div><div class="file">alt-16-folder-gold-grad.svg</div></div>
+    </div>
+
+    <div class="card">
+      <div class="row light"><div class="col"><img src="alt-17-folder-gray-grad.svg" alt=""></div></div>
+      <div class="row dark"><div class="col"><img src="alt-17-folder-gray-grad.svg" alt=""></div></div>
+      <div class="sizes">
+        <div class="s"><span>48</span><img src="alt-17-folder-gray-grad.svg" width="48" height="48" alt=""></div>
+        <div class="s"><span>32</span><img src="alt-17-folder-gray-grad.svg" width="32" height="32" alt=""></div>
+        <div class="s"><span>24</span><img src="alt-17-folder-gray-grad.svg" width="24" height="24" alt=""></div>
+        <div class="s"><span>16</span><img src="alt-17-folder-gray-grad.svg" width="16" height="16" alt=""></div>
+      </div>
+      <div class="meta"><div class="name">渐变 · 灰 <em>渐变</em></div><div class="desc">#C6CDD4 → #9AA2A9</div><div class="file">alt-17-folder-gray-grad.svg</div></div>
+    </div>
+
+    <div class="card">
+      <div class="row light"><div class="col"><img src="alt-18-folder-teal-grad.svg" alt=""></div></div>
+      <div class="row dark"><div class="col"><img src="alt-18-folder-teal-grad.svg" alt=""></div></div>
+      <div class="sizes">
+        <div class="s"><span>48</span><img src="alt-18-folder-teal-grad.svg" width="48" height="48" alt=""></div>
+        <div class="s"><span>32</span><img src="alt-18-folder-teal-grad.svg" width="32" height="32" alt=""></div>
+        <div class="s"><span>24</span><img src="alt-18-folder-teal-grad.svg" width="24" height="24" alt=""></div>
+        <div class="s"><span>16</span><img src="alt-18-folder-teal-grad.svg" width="16" height="16" alt=""></div>
+      </div>
+      <div class="meta"><div class="name">渐变 · 蓝绿 <em>渐变</em></div><div class="desc">#5ADE7E → #28A9C2</div><div class="file">alt-18-folder-teal-grad.svg</div></div>
+    </div>
+
+  </div>
+</body>
+</html>

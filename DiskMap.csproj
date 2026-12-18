@@ -20,7 +20,7 @@
     <LangVersion>latest</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <DefaultLanguage>zh-CN</DefaultLanguage>
-    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <ApplicationIcon>Assets\app-teal.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
@@ -29,9 +29,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Content Include="Assets\app.ico">
+    <Content Include="Assets\app-teal.ico">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <None Include="Assets\app.ico" />
     <None Include="diskmapper_core.dll">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>

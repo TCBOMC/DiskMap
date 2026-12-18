@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>DiskMap app icon - magnifier treemap</title>
+  <defs>
+    <clipPath id="lens">
+      <circle cx="112" cy="112" r="64"/>
+    </clipPath>
+  </defs>
+  <!-- 放大镜：镜片内为树图色块，体现扫描 / 查找大文件 -->
+  <line x1="166" y1="166" x2="214" y2="214" stroke="#4F41D8" stroke-width="22" stroke-linecap="round"/>
+  <circle cx="112" cy="112" r="72" fill="#FFFFFF"/>
+  <g clip-path="url(#lens)">
+    <rect x="46" y="54" width="68" height="116" rx="10" fill="#6B5CE7"/>
+    <rect x="120" y="54" width="52" height="52" rx="10" fill="#27B5A3"/>
+    <rect x="120" y="112" width="52" height="58" rx="10" fill="#E6A23C"/>
+  </g>
+  <circle cx="112" cy="112" r="72" fill="none" stroke="#6B5CE7" stroke-width="14"/>
+  <path d="M76 84 A 48 48 0 0 1 100 66" fill="none" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="8" stroke-linecap="round"/>
+</svg>

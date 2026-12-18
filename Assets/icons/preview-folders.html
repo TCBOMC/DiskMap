@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>DiskMap 文件夹图标 · 三版对比</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 30px 24px 40px;
+    font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    background: #f3f3f3;
+    color: #1b1b1b;
+  }
+  h1 { font-size: 22px; font-weight: 600; margin: 0 0 6px; }
+  .sub { color: #666; font-size: 13px; margin-bottom: 24px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(430px, 1fr)); gap: 20px; }
+  .card { background: #fff; border: 1px solid #e3e3e3; border-radius: 12px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,.05); }
+  .row { display: flex; align-items: flex-end; justify-content: center; gap: 26px; padding: 24px 16px 18px; }
+  .row.light { background: #f2f2f2; }
+  .row.dark { background: #202020; border-top: 1px solid #333; }
+  .col { text-align: center; }
+  .col .cap { font-size: 11.5px; color: #888; margin-bottom: 8px; }
+  .row.dark .cap { color: #999; }
+  .col img.big { width: 128px; height: 128px; display: block; }
+  .sizes { display: flex; align-items: flex-end; justify-content: center; gap: 10px; padding: 0 16px 20px; background: #fafafa; border-top: 1px solid #eee; }
+  .row.dark + .sizes { background: #262626; border-top: 1px solid #333; }
+  .sizes .s { text-align: center; }
+  .sizes .s span { display: block; font-size: 10px; color: #999; margin-bottom: 4px; }
+  .meta { padding: 12px 16px 16px; border-top: 1px solid #eee; }
+  .name { font-size: 15px; font-weight: 600; }
+  .desc { font-size: 12.5px; color: #666; line-height: 1.6; margin-top: 5px; }
+  .file { font-size: 11.5px; color: #999; font-family: Consolas, monospace; margin-top: 6px; }
+</style>
+</head>
+<body>
+  <h1>DiskMap 文件夹图标 · 三版对比</h1>
+  <div class="sub">背景为手绘渐变文件夹，取色自三张系统图标（imageres_00005 / 00009 / 00010）；树图三块矩形沿用旧版 alt-03 的原始尺寸与配色，直接铺满前片、无白色卡片。每组含原图对照、浅色 / 深色背景，以及 48 / 32 / 24 / 16 px 实际尺寸。</div>
+  <div class="grid">
+
+    <div class="card">
+      <div class="row light">
+        <div class="col"><div class="cap">系统原图</div><img class="big" src="ref-gold.png" alt=""></div>
+        <div class="col"><div class="cap">新绘制</div><img class="big" src="alt-07-folder-gold.svg" alt=""></div>
+      </div>
+      <div class="row dark">
+        <div class="col"><div class="cap">系统原图</div><img class="big" src="ref-gold.png" alt=""></div>
+        <div class="col"><div class="cap">新绘制</div><img class="big" src="alt-07-folder-gold.svg" alt=""></div>
+      </div>
+      <div class="sizes">
+        <div class="s"><span>48</span><img src="alt-07-folder-gold.svg" width="48" height="48" alt=""></div>
+        <div class="s"><span>32</span><img src="alt-07-folder-gold.svg" width="32" height="32" alt=""></div>
+        <div class="s"><span>24</span><img src="alt-07-folder-gold.svg" width="24" height="24" alt=""></div>
+        <div class="s"><span>16</span><img src="alt-07-folder-gold.svg" width="16" height="16" alt=""></div>
+      </div>
+      <div class="meta">
+        <div class="name">版 1：金色文件夹</div>
+        <div class="desc">背景取色自 imageres_00005：橙黄标签 + 浅黄主体渐变。树图三块矩形与旧版 alt-03 完全一致。</div>
+        <div class="file">alt-07-folder-gold.svg</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row light">
+        <div class="col"><div class="cap">系统原图</div><img class="big" src="ref-gray.png" alt=""></div>
+        <div class="col"><div class="cap">新绘制</div><img class="big" src="alt-08-folder-gray.svg" alt=""></div>
+      </div>
+      <div class="row dark">
+        <div class="col"><div class="cap">系统原图</div><img class="big" src="ref-gray.png" alt=""></div>
+        <div class="col"><div class="cap">新绘制</div><img class="big" src="alt-08-folder-gray.svg" alt=""></div>
+      </div>
+      <div class="sizes">
+        <div class="s"><span>48</span><img src="alt-08-folder-gray.svg" width="48" height="48" alt=""></div>
+        <div class="s"><span>32</span><img src="alt-08-folder-gray.svg" width="32" height="32" alt=""></div>
+        <div class="s"><span>24</span><img src="alt-08-folder-gray.svg" width="24" height="24" alt=""></div>
+        <div class="s"><span>16</span><img src="alt-08-folder-gray.svg" width="16" height="16" alt=""></div>
+      </div>
+      <div class="meta">
+        <div class="name">版 2：灰色文件夹</div>
+        <div class="desc">背景取色自 imageres_00009：深灰标签 + 浅灰主体渐变。树图三块矩形与旧版 alt-03 完全一致。</div>
+        <div class="file">alt-08-folder-gray.svg</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row light">
+        <div class="col"><div class="cap">系统原图</div><img class="big" src="ref-gradient.png" alt=""></div>
+        <div class="col"><div class="cap">新绘制</div><img class="big" src="alt-09-folder-gradient.svg" alt=""></div>
+      </div>
+      <div class="row dark">
+        <div class="col"><div class="cap">系统原图</div><img class="big" src="ref-gradient.png" alt=""></div>
+        <div class="col"><div class="cap">新绘制</div><img class="big" src="alt-09-folder-gradient.svg" alt=""></div>
+      </div>
+      <div class="sizes">
+        <div class="s"><span>48</span><img src="alt-09-folder-gradient.svg" width="48" height="48" alt=""></div>
+        <div class="s"><span>32</span><img src="alt-09-folder-gradient.svg" width="32" height="32" alt=""></div>
+        <div class="s"><span>24</span><img src="alt-09-folder-gradient.svg" width="24" height="24" alt=""></div>
+        <div class="s"><span>16</span><img src="alt-09-folder-gradient.svg" width="16" height="16" alt=""></div>
+      </div>
+      <div class="meta">
+        <div class="name">版 3：蓝绿渐变文件夹</div>
+        <div class="desc">背景取色自 imageres_00010：蓝色标签 + 绿→蓝主体渐变。树图三块矩形与旧版 alt-03 完全一致。</div>
+        <div class="file">alt-09-folder-gradient.svg</div>
+      </div>
+    </div>
+
+  </div>
+</body>
+</html>

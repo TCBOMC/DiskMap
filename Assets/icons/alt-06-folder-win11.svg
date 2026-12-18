@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>DiskMap app icon - Windows 11 folder treemap</title>
+  <defs>
+    <!-- 取自 Windows 11 系统文件夹图标（imageres.dll.mun #4）的实际配色与轮廓：
+         后片橙黄 #FBC01A → #E8A32C，前片浅黄 #FFE79C → #FFCF4A -->
+    <linearGradient id="backPlate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FBC01A"/>
+      <stop offset="1" stop-color="#E8A32C"/>
+    </linearGradient>
+    <linearGradient id="frontFlap" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFE79C"/>
+      <stop offset="0.5" stop-color="#FFDE82"/>
+      <stop offset="1" stop-color="#FFCF4A"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 后片：左上角标签 + 斜边过渡到前片，底部露出深色边缘 -->
+  <path d="M16 50 C16 41 24 34 34 34 H94 C104 34 110 38 116 46 L128 62 H226 C235 62 240 69 240 78 V196 C240 204 234 210 226 210 H30 C22 210 16 204 16 196 Z"
+        fill="url(#backPlate)"/>
+  <path d="M30 208 H226" stroke="#D89A2B" stroke-opacity="0.65" stroke-width="3" stroke-linecap="round"/>
+
+  <!-- 前片：圆角矩形，顶部高光、底部阴影 -->
+  <path d="M31 66 H225 C234 66 240 72 240 81 V187 C240 196 233 202 224 202 H32 C23 202 16 196 16 187 V81 C16 72 22 66 31 66 Z"
+        fill="url(#frontFlap)"/>
+  <path d="M32 69 H224" stroke="#FFF2C6" stroke-opacity="0.85" stroke-width="2" stroke-linecap="round"/>
+  <path d="M32 199 H224" stroke="#E3A52D" stroke-opacity="0.55" stroke-width="2" stroke-linecap="round"/>
+
+  <!-- 白色卡片（像文件夹中的纸页）与三色树图 -->
+  <rect x="52" y="94" width="152" height="96" rx="12" fill="#C68A1F" fill-opacity="0.28"/>
+  <rect x="50" y="90" width="152" height="96" rx="12" fill="#FFFFFF"/>
+  <rect x="62" y="102" width="72" height="72" rx="9" fill="#6B5CE7"/>
+  <rect x="142" y="102" width="48" height="32" rx="9" fill="#27B5A3"/>
+  <rect x="142" y="142" width="48" height="32" rx="9" fill="#E6A23C"/>
+</svg>

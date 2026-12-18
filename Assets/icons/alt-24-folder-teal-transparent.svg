@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>DiskMap app icon - teal folder, transparent, tight margins</title>
+  <defs>
+    <linearGradient id="folderFill" x1="0" y1="0" x2="0.44" y2="1">
+      <stop offset="0" stop-color="#5ADE7E"/>
+      <stop offset="1" stop-color="#28A9C2"/>
+    </linearGradient>
+    <clipPath id="folder"><path d="M24 84 C24 70 35 60 49 60 H94 C102 60 110 63 116 69 L126 80 H207 C221 80 232 91 232 105 V192 C232 206 221 217 207 217 H49 C35 217 24 206 24 192 Z"/></clipPath>
+  </defs>
+  <!-- 文件夹放大到左右仅留约 8px，整体上下居中，背景透明 -->
+  <g transform="translate(-19.69 -31.81) scale(1.1538)">
+    <path d="M24 84 C24 70 35 60 49 60 H94 C102 60 110 63 116 69 L126 80 H207 C221 80 232 91 232 105 V192 C232 206 221 217 207 217 H49 C35 217 24 206 24 192 Z" fill="url(#folderFill)"/>
+    <g clip-path="url(#folder)">
+      <rect x="40" y="96" width="94" height="105" rx="10" fill="#8F80FF"/>
+      <rect x="142" y="96" width="74" height="48" rx="10" fill="#3FD3C0"/>
+      <rect x="142" y="152" width="74" height="49" rx="10" fill="#F6BC60"/>
+    </g>
+  </g>
+</svg>

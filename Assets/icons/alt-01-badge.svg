@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>DiskMap app icon - dark badge</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#302B63"/>
+      <stop offset="1" stop-color="#161331"/>
+    </linearGradient>
+    <linearGradient id="g1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8F80FF"/>
+      <stop offset="1" stop-color="#6B5CE7"/>
+    </linearGradient>
+    <linearGradient id="g2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3FD3C0"/>
+      <stop offset="1" stop-color="#27B5A3"/>
+    </linearGradient>
+    <linearGradient id="g3" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F6BC60"/>
+      <stop offset="1" stop-color="#E6A23C"/>
+    </linearGradient>
+  </defs>
+  <!-- 深色圆角底板 + 三块树图，适合任务栏 / 桌面小尺寸显示 -->
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#bg)"/>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="none" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="2"/>
+  <rect x="52" y="52" width="96" height="152" rx="14" fill="url(#g1)"/>
+  <rect x="156" y="52" width="48" height="72" rx="14" fill="url(#g2)"/>
+  <rect x="156" y="132" width="48" height="72" rx="14" fill="url(#g3)"/>
+</svg>

@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>DiskMap 图标方案预览</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 32px;
+    font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    background: #f3f3f3;
+    color: #1b1b1b;
+  }
+  h1 { font-size: 22px; font-weight: 600; margin: 0 0 6px; }
+  .sub { color: #666; font-size: 13px; margin-bottom: 28px; }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 20px;
+  }
+  .card {
+    background: #fff;
+    border: 1px solid #e3e3e3;
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 1px 3px rgba(0,0,0,.05);
+  }
+  .stage {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 22px;
+    padding: 28px 20px;
+    background: #f2f2f2;
+  }
+  .stage.dark { background: #202020; border-top: 1px solid #333; }
+  .stage img.big { width: 128px; height: 128px; }
+  .sizes { display: flex; flex-direction: column; gap: 12px; }
+  .sizes img { display: block; }
+  .meta { padding: 14px 18px 16px; }
+  .name { font-size: 15px; font-weight: 600; }
+  .name span {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 600;
+    color: #4f41d8;
+    background: #eceafb;
+    border-radius: 999px;
+    padding: 2px 8px;
+    margin-left: 8px;
+    vertical-align: 2px;
+  }
+  .desc { font-size: 12.5px; color: #666; line-height: 1.6; margin-top: 6px; }
+  .file { font-size: 11.5px; color: #999; font-family: Consolas, monospace; margin-top: 6px; }
+</style>
+</head>
+<body>
+  <h1>DiskMap 图标方案</h1>
+  <div class="sub">全部为纯矢量 SVG（256 × 256 viewBox），可无损缩放。每个方案分别展示浅色 / 深色背景与 64 / 32 / 24 / 16 px 实际尺寸。</div>
+  <div class="grid">
+
+    <div class="card">
+      <div class="stage">
+        <img class="big" src="app-icon-treemap.svg" alt="">
+        <div class="sizes">
+          <img src="app-icon-treemap.svg" width="48" height="48" alt="">
+          <img src="app-icon-treemap.svg" width="32" height="32" alt="">
+          <img src="app-icon-treemap.svg" width="24" height="24" alt="">
+          <img src="app-icon-treemap.svg" width="16" height="16" alt="">
+        </div>
+      </div>
+      <div class="stage dark">
+        <img class="big" src="app-icon-treemap.svg" alt="">
+        <div class="sizes">
+          <img src="app-icon-treemap.svg" width="48" height="48" alt="">
+          <img src="app-icon-treemap.svg" width="32" height="32" alt="">
+          <img src="app-icon-treemap.svg" width="24" height="24" alt="">
+          <img src="app-icon-treemap.svg" width="16" height="16" alt="">
+        </div>
+      </div>
+      <div class="meta">
+        <div class="name">主方案：三块树图<span>推荐</span></div>
+        <div class="desc">直接沿用新建页的三色圆角矩形：左侧大块 + 右侧上下两块拼成一个大正方形，空隙与四周完全透明。颜色与界面空状态图标一致（#6B5CE7 / #27B5A3 / #E6A23C）。</div>
+        <div class="file">app-icon-treemap.svg</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="stage">
+        <img class="big" src="alt-01-badge.svg" alt="">
+        <div class="sizes">
+          <img src="alt-01-badge.svg" width="48" height="48" alt="">
+          <img src="alt-01-badge.svg" width="32" height="32" alt="">
+          <img src="alt-01-badge.svg" width="24" height="24" alt="">
+          <img src="alt-01-badge.svg" width="16" height="16" alt="">
+        </div>
+      </div>
+      <div class="stage dark">
+        <img class="big" src="alt-01-badge.svg" alt="">
+        <div class="sizes">
+          <img src="alt-01-badge.svg" width="48" height="48" alt="">
+          <img src="alt-01-badge.svg" width="32" height="32" alt="">
+          <img src="alt-01-badge.svg" width="24" height="24" alt="">
+          <img src="alt-01-badge.svg" width="16" height="16" alt="">
+        </div>
+      </div>
+      <div class="meta">
+        <div class="name">备选 1：深色底板徽章</div>
+        <div class="desc">圆角深色底板内嵌三块带渐变与高光的树图。自带底板，在浅色 / 深色任务栏、桌面上都有稳定的对比度，小尺寸最清晰。</div>
+        <div class="file">alt-01-badge.svg</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="stage">
+        <img class="big" src="alt-02-disk-ring.svg" alt="">
+        <div class="sizes">
+          <img src="alt-02-disk-ring.svg" width="48" height="48" alt="">
+          <img src="alt-02-disk-ring.svg" width="32" height="32" alt="">
+          <img src="alt-02-disk-ring.svg" width="24" height="24" alt="">
+          <img src="alt-02-disk-ring.svg" width="16" height="16" alt="">
+        </div>
+      </div>
+      <div class="stage dark">
+        <img class="big" src="alt-02-disk-ring.svg" alt="">
+        <div class="sizes">
+          <img src="alt-02-disk-ring.svg" width="48" height="48" alt="">
+          <img src="alt-02-disk-ring.svg" width="32" height="32" alt="">
+          <img src="alt-02-disk-ring.svg" width="24" height="24" alt="">
+          <img src="alt-02-disk-ring.svg" width="16" height="16" alt="">
+        </div>
+      </div>
+      <div class="meta">
+        <div class="name">备选 2：磁盘占用环形图</div>
+        <div class="desc">用环形图扇区表示不同类别文件的磁盘占用比例，中心为磁盘主轴。更贴近“磁盘空间分析”的工具属性，透明背景。</div>
+        <div class="file">alt-02-disk-ring.svg</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="stage">
+        <img class="big" src="alt-03-folder.svg" alt="">
+        <div class="sizes">
+          <img src="alt-03-folder.svg" width="48" height="48" alt="">
+          <img src="alt-03-folder.svg" width="32" height="32" alt="">
+          <img src="alt-03-folder.svg" width="24" height="24" alt="">
+          <img src="alt-03-folder.svg" width="16" height="16" alt="">
+        </div>
+      </div>
+      <div class="stage dark">
+        <img class="big" src="alt-03-folder.svg" alt="">
+        <div class="sizes">
+          <img src="alt-03-folder.svg" width="48" height="48" alt="">
+          <img src="alt-03-folder.svg" width="32" height="32" alt="">
+          <img src="alt-03-folder.svg" width="24" height="24" alt="">
+          <img src="alt-03-folder.svg" width="16" height="16" alt="">
+        </div>
+      </div>
+      <div class="meta">
+        <div class="name">备选 3：文件夹 + 树图</div>
+        <div class="desc">深色文件夹轮廓内部填充三色树图色块，突出“扫描文件夹空间占用”的用途，轮廓在深色背景上仍可辨认。</div>
+        <div class="file">alt-03-folder.svg</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="stage">
+        <img class="big" src="alt-04-magnifier.svg" alt="">
+        <div class="sizes">
+          <img src="alt-04-magnifier.svg" width="48" height="48" alt="">
+          <img src="alt-04-magnifier.svg" width="32" height="32" alt="">
+          <img src="alt-04-magnifier.svg" width="24" height="24" alt="">
+          <img src="alt-04-magnifier.svg" width="16" height="16" alt="">
+        </div>
+      </div>
+      <div class="stage dark">
+        <img class="big" src="alt-04-magnifier.svg" alt="">
+        <div class="sizes">
+          <img src="alt-04-magnifier.svg" width="48" height="48" alt="">
+          <img src="alt-04-magnifier.svg" width="32" height="32" alt="">
+          <img src="alt-04-magnifier.svg" width="24" height="24" alt="">
+          <img src="alt-04-magnifier.svg" width="16" height="16" alt="">
+        </div>
+      </div>
+      <div class="meta">
+        <div class="name">备选 4：放大镜 + 树图</div>
+        <div class="desc">放大镜镜片内呈现三色树图色块，强调“扫描、查找大文件”。白色镜片自带底色，在浅色与深色背景上都清晰。</div>
+        <div class="file">alt-04-magnifier.svg</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="stage">
+        <img class="big" src="alt-05-monochrome.svg" alt="">
+        <div class="sizes">
+          <img src="alt-05-monochrome.svg" width="48" height="48" alt="">
+          <img src="alt-05-monochrome.svg" width="32" height="32" alt="">
+          <img src="alt-05-monochrome.svg" width="24" height="24" alt="">
+          <img src="alt-05-monochrome.svg" width="16" height="16" alt="">
+        </div>
+      </div>
+      <div class="stage dark">
+        <img class="big" src="alt-05-monochrome.svg" alt="">
+        <div class="sizes">
+          <img src="alt-05-monochrome.svg" width="48" height="48" alt="">
+          <img src="alt-05-monochrome.svg" width="32" height="32" alt="">
+          <img src="alt-05-monochrome.svg" width="24" height="24" alt="">
+          <img src="alt-05-monochrome.svg" width="16" height="16" alt="">
+        </div>
+      </div>
+      <div class="meta">
+        <div class="name">备选 5：单色渐变树图</div>
+        <div class="desc">以品牌靛蓝渐变底板配不同透明度的白色色块，保留树图结构但视觉更克制统一，与 Fluent 风格更协调。</div>
+        <div class="file">alt-05-monochrome.svg</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="stage">
+        <img class="big" src="alt-06-folder-win11.svg" alt="">
+        <div class="sizes">
+          <img src="alt-06-folder-win11.svg" width="48" height="48" alt="">
+          <img src="alt-06-folder-win11.svg" width="32" height="32" alt="">
+          <img src="alt-06-folder-win11.svg" width="24" height="24" alt="">
+          <img src="alt-06-folder-win11.svg" width="16" height="16" alt="">
+        </div>
+      </div>
+      <div class="stage dark">
+        <img class="big" src="alt-06-folder-win11.svg" alt="">
+        <div class="sizes">
+          <img src="alt-06-folder-win11.svg" width="48" height="48" alt="">
+          <img src="alt-06-folder-win11.svg" width="32" height="32" alt="">
+          <img src="alt-06-folder-win11.svg" width="24" height="24" alt="">
+          <img src="alt-06-folder-win11.svg" width="16" height="16" alt="">
+        </div>
+      </div>
+      <div class="meta">
+        <div class="name">备选 6：Win11 文件夹 + 树图</div>
+        <div class="desc">参考系统文件夹图标（imageres.dll.mun #4）的轮廓与取色重绘：橙色后片标签、斜边过渡、浅黄渐变前片与顶部高光；前片上叠白色卡片承载三色树图。</div>
+        <div class="file">alt-06-folder-win11.svg</div>
+      </div>
+    </div>
+
+  </div>
+</body>
+</html>
