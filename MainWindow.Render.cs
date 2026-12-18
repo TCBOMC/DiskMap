@@ -424,6 +424,33 @@ public sealed partial class MainWindow
         copy.Icon = new FontIcon { Glyph = "\uE8C8" };
         copy.Click += (_, _) => CopySelectedPath();
         menu.Items.Add(copy);
+        menu.Items.Add(new MenuFlyoutSeparator());
+        var more = new MenuFlyoutItem { Text = "显示更多选项" };
+        more.Icon = new FontIcon { Glyph = "\uE712" };
+        string shellPath = _view.Data.GetPath(node);
+        ShellContextMenu.TryGetCursorPos(out int sx, out int sy);
+        more.Click += (_, _) => ShowShellContextMenu(shellPath, sx, sy);
+        menu.Items.Add(more);
         menu.ShowAt(TreemapCanvas, pt);
+    }
+
+    private void ShowShellContextMenu(string path, int screenX, int screenY)
+    {
+        IntPtr hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        // 等 MenuFlyout 完全收起后再弹出模态的 Shell 菜单，避免首次点击被 flyout 的关闭逻辑吞掉。
+        DispatcherQueue.TryEnqueue(async () =>
+        {
+            await System.Threading.Tasks.Task.Delay(80);
+            try
+            {
+                bool ok = ShellContextMenu.Show(hwnd, path, screenX, screenY);
+                if (!ok)
+                    ShowMessage("无法打开系统右键菜单", "该项目可能已被移动、删除或无法访问。", InfoBarSeverity.Warning);
+            }
+            catch (Exception ex)
+            {
+                ShowMessage("无法打开系统右键菜单", ex.Message, InfoBarSeverity.Warning);
+            }
+        });
     }
 }
