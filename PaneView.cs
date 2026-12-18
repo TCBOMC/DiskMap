@@ -89,6 +89,7 @@ internal sealed class PaneView
     public Button BrowseButton { get; }
     public TextBox FilterBox { get; }
     public Button ScanButton { get; }
+    public Button CloseButton { get; }
     public Button CancelButton { get; }
 
     // 内容区
@@ -157,7 +158,7 @@ internal sealed class PaneView
         };
         toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        for (int i = 0; i < 4; i++) toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        for (int i = 0; i < 5; i++) toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var navPanel = new StackPanel
         {
@@ -200,7 +201,7 @@ internal sealed class PaneView
 
         FilterBox = new TextBox
         {
-            Width = 200,
+            MaxWidth = 200,
             Height = 32,
             PlaceholderText = "过滤: *.mp4;>1GB;|*.tmp",
             VerticalAlignment = VerticalAlignment.Center,
@@ -225,6 +226,11 @@ internal sealed class PaneView
         Grid.SetColumn(ScanButton, 4);
         toolbar.Children.Add(ScanButton);
 
+        CloseButton = MakeToolbarButton("\uE8BB", 12, "关闭当前页面（分屏时关闭此容器）");
+        CloseButton.Click += (_, _) => _host.ClosePane(this);
+        Grid.SetColumn(CloseButton, 5);
+        toolbar.Children.Add(CloseButton);
+
         CancelButton = new Button
         {
             Height = 32,
@@ -242,8 +248,12 @@ internal sealed class PaneView
                 _host.NotifyPaneStatus(this);
             }
         };
-        Grid.SetColumn(CancelButton, 5);
+        Grid.SetColumn(CancelButton, 6);
         toolbar.Children.Add(CancelButton);
+
+        // 过滤框与路径框的最小宽度与扫描按钮一致（随按钮实际宽度同步），过滤框最大宽度保持 200
+        ScanButton.SizeChanged += (_, _) => SyncToolbarMinWidths();
+        Root.Loaded += (_, _) => SyncToolbarMinWidths();
 
         Grid.SetRow(toolbar, 0);
         Root.Children.Add(toolbar);
@@ -433,6 +443,14 @@ internal sealed class PaneView
             if (_disposed || !ReferenceEquals(Canvas, fresh)) return;
             RebuildLayout();
         });
+    }
+
+    private void SyncToolbarMinWidths()
+    {
+        double w = ScanButton.ActualWidth;
+        if (w <= 0 || double.IsNaN(w) || double.IsInfinity(w)) return;
+        if (Math.Abs(FilterBox.MinWidth - w) > 0.5) FilterBox.MinWidth = w;
+        if (Math.Abs(PathBox.MinWidth - w) > 0.5) PathBox.MinWidth = w;
     }
 
     private static StackPanel BuildButtonContent(string glyph, double size, string text)

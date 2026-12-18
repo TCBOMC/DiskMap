@@ -84,6 +84,93 @@ public sealed partial class MainWindow
         }
     }
 
+    // 关闭指定面板：分屏时从布局树中移除该叶节点并让兄弟节点顶替父分屏区域；
+    // 非分屏（仅剩一个面板）时按关闭当前标签页处理。
+    internal void ClosePane(PaneView pane)
+    {
+        if (pane == null) return;
+        Workspace ws = null;
+        foreach (var t in _tabs)
+        {
+            if (t.Panes.Contains(pane)) { ws = t; break; }
+        }
+        if (ws == null) return;
+        if (ws.Panes.Count <= 1)
+        {
+            CloseTab(ws.Item);
+            return;
+        }
+        if (ReferenceEquals(ws, _active) && _previewActive) RevertPreview();
+
+        FrameworkElement visual = pane.Root;
+        if (visual.Parent is Grid splitPanel && splitPanel.Children.Count >= 2)
+        {
+            FrameworkElement sibling = null;
+            foreach (var child in splitPanel.Children)
+            {
+                if (!ReferenceEquals(child, visual) && child is FrameworkElement fe)
+                {
+                    sibling = fe;
+                    break;
+                }
+            }
+            if (sibling != null)
+            {
+                if (splitPanel.Parent is Panel parentPanel)
+                {
+                    int idx = parentPanel.Children.IndexOf(splitPanel);
+                    int row = Grid.GetRow(splitPanel);
+                    int col = Grid.GetColumn(splitPanel);
+                    int rowSpan = Grid.GetRowSpan(splitPanel);
+                    int colSpan = Grid.GetColumnSpan(splitPanel);
+
+                    splitPanel.Children.Remove(visual);
+                    splitPanel.Children.Remove(sibling);
+                    parentPanel.Children.Remove(splitPanel);
+
+                    Grid.SetRow(sibling, row);
+                    Grid.SetColumn(sibling, col);
+                    Grid.SetRowSpan(sibling, rowSpan);
+                    Grid.SetColumnSpan(sibling, colSpan);
+                    if (idx >= 0 && idx <= parentPanel.Children.Count) parentPanel.Children.Insert(idx, sibling);
+                    else parentPanel.Children.Add(sibling);
+                    splitPanel.Children.Clear();
+                }
+                else
+                {
+                    splitPanel.Children.Remove(visual);
+                    splitPanel.Children.Remove(sibling);
+                    Grid.SetRow(sibling, 0);
+                    Grid.SetColumn(sibling, 0);
+                    Grid.SetRowSpan(sibling, 1);
+                    Grid.SetColumnSpan(sibling, 1);
+                    ws.Root.Children.Add(sibling);
+                }
+            }
+            else
+            {
+                splitPanel.Children.Remove(visual);
+            }
+        }
+        else if (visual.Parent is Panel directParent)
+        {
+            directParent.Children.Remove(visual);
+        }
+
+        ws.Panes.Remove(pane);
+        if (ReferenceEquals(ws.ActivePane, pane))
+        {
+            ws.ActivePane = ws.Panes[0];
+        }
+        pane.Dispose();
+        if (ReferenceEquals(ws, _active))
+        {
+            RebuildSplitLeaves();
+            RefreshTabHeader(ws);
+            NotifyPaneStatus(ws.ActivePane);
+        }
+    }
+
     private void SplitButton_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button btn)
