@@ -74,7 +74,7 @@ public sealed partial class MainWindow
   </Grid.ColumnDefinitions>
   <TextBlock Grid.Column="0" VerticalAlignment="Center" />
   <Button Grid.Column="1" ToolTipService.ToolTip="向右分屏">
-    <Viewbox Width="14" Height="14" Stretch="Uniform">
+    <Viewbox Width="16" Height="16" Stretch="Uniform">
       <PathIcon Width="24" Height="24"
                 Data="M6.25 3 H17.75 A3.25 3.25 0 0 1 21 6.25 V17.75 A3.25 3.25 0 0 1 17.75 21 H6.25 A3.25 3.25 0 0 1 3 17.75 V6.25 A3.25 3.25 0 0 1 6.25 3 Z M6.25 4.5 C5.28 4.5 4.5 5.28 4.5 6.25 V17.75 C4.5 18.72 5.28 19.5 6.25 19.5 H11.25 V4.5 Z M17.75 19.5 C18.72 19.5 19.5 18.72 19.5 17.75 V12.75 H12.75 V19.5 Z M19.5 11.25 V6.25 C19.5 5.28 18.72 4.5 17.75 4.5 H12.75 V11.25 Z" />
     </Viewbox>
