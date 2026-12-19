@@ -1029,7 +1029,7 @@ public sealed partial class MainWindow : Window
         var dialog = new ContentDialog
         {
             XamlRoot = RootGrid.XamlRoot,
-            Title = L10n.Get("关于 DiskMap 1.1.0"),
+            Title = L10n.Get("关于 DiskMap 1.1.1"),
             Content = string.Join("\n\n",
                 L10n.Get("极速磁盘空间分析工具"),
                 L10n.Get("· 扫描核心：Rust 多线程 FindFirstFileExW，稀疏/压缩文件按实际占用统计") + "\n" +

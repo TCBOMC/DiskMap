@@ -47,7 +47,7 @@
     <message><source>正在导出 TSV...</source><translation>正在匯出 TSV...</translation></message>
     <message><source>已导出 TSV：{0}（{1} 字节）</source><translation>已匯出 TSV：{0}（{1} 位元組）</translation></message>
     <message><source>导出失败</source><translation>匯出失敗</translation></message>
-    <message><source>关于 DiskMap 1.1.0</source><translation>關於 DiskMap 1.1.0</translation></message>
+    <message><source>关于 DiskMap 1.1.1</source><translation>關於 DiskMap 1.1.1</translation></message>
     <message><source>极速磁盘空间分析工具</source><translation>極速磁碟空間分析工具</translation></message>
     <message><source>· 扫描核心：Rust 多线程 FindFirstFileExW，稀疏/压缩文件按实际占用统计</source><translation>· 掃描核心：Rust 多執行緒 FindFirstFileExW，稀疏/壓縮檔案依實際佔用統計</translation></message>
     <message><source>· 扫描过程中按已扫描内容实时重排矩形树图（刷新率可在设置中调整，默认 10 fps）</source><translation>· 掃描過程中依已掃描內容即時重排矩形樹圖（重新整理率可在設定中調整，預設 10 fps）</translation></message>

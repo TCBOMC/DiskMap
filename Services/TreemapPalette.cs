@@ -53,15 +53,15 @@ public sealed class TreemapPalette
                 FreeLabel = Rgb(0xA9C4AE),
                 CategoryColors = new[]
                 {
-                    Rgb(0x8B6CFF), // 视频
-                    Rgb(0x27B5A3), // 图片
+                    Rgb(0x6A4CD4), // 视频
+                    Rgb(0x52CDBB), // 图片
                     Rgb(0xE6A23C), // 音频
                     Rgb(0xD97757), // 压缩包
-                    Rgb(0x4D9EFF), // 代码
+                    Rgb(0x74B4FF), // 代码
                     Rgb(0xE06C9F), // 文档
-                    Rgb(0x7F8A9C), // 程序
-                    Rgb(0x4FAE7C), // 模型/数据
-                    Rgb(0x6E7681), // 其他
+                    Rgb(0x9AA4B3), // 程序
+                    Rgb(0x3C8C64), // 模型/数据
+                    Rgb(0x414852), // 其他
                 },
                 FolderAccents = new[]
                 {
@@ -89,17 +89,18 @@ public sealed class TreemapPalette
             FreeSpaceFill = Rgb(0xDDE8DF),
             FreeStroke = Rgb(0xB9CCBD),
             FreeLabel = Rgb(0x41614B),
+            // 深浅模式使用同一套分类颜色，保留结构区分仅为后续可能的再分化
             CategoryColors = new[]
             {
-                Rgb(0x6B5CE7),
-                Rgb(0x0E9486),
-                Rgb(0xC77C10),
-                Rgb(0xC05A36),
-                Rgb(0x1F7AC0),
-                Rgb(0xC7437F),
-                Rgb(0x687385),
-                Rgb(0x2F9E68),
-                Rgb(0x8A9099),
+                Rgb(0x6A4CD4),
+                Rgb(0x52CDBB),
+                Rgb(0xE6A23C),
+                Rgb(0xD97757),
+                Rgb(0x74B4FF),
+                Rgb(0xE06C9F),
+                Rgb(0x9AA4B3),
+                Rgb(0x3C8C64),
+                Rgb(0x414852),
             },
             FolderAccents = new[]
             {
