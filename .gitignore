@@ -3,3 +3,6 @@ obj/
 core/target/
 *.tsv
 *.png
+
+# 图标选型过程的中间文件（最终图标是 Assets/app-teal.ico）
+Assets/icons/

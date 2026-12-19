@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <title>DiskMap app icon - treemap</title>
-  <!-- 主方案：沿用新建页三块矩形，3 个圆角矩形拼成一个大正方形，空隙与四周透明 -->
-  <rect x="12" y="12" width="136" height="232" rx="20" fill="#6B5CE7"/>
-  <rect x="160" y="12" width="84" height="104" rx="20" fill="#27B5A3"/>
-  <rect x="160" y="128" width="84" height="116" rx="20" fill="#E6A23C"/>
-</svg>
