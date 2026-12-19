@@ -2120,6 +2120,14 @@ internal sealed class PaneView
         PlaceHoverTip();
     }
 
+    /// <summary>点击模式下由外部点击触发：关闭当前已钉住的详情浮窗。</summary>
+    internal void DismissPinnedDetail()
+    {
+        if (!ClickDetailMode || (_clickDetailNode < 0 && HoverTip.Visibility != Visibility.Visible)) return;
+        HideHoverTip();
+        Canvas.Invalidate();
+    }
+
     /// <summary>设置里切换详情显示方式后调用：清掉当前详情，按新模式重建。</summary>
     internal void ApplyDetailMode()
     {

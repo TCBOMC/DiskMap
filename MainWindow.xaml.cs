@@ -177,6 +177,27 @@ public sealed partial class MainWindow : Window
     private void RootGrid_AnyPointerPressed(object sender, PointerRoutedEventArgs e)
     {
         _shortcutsBlockedByText = IsTextInput(e.OriginalSource as DependencyObject);
+        if (DetailMode != 1) return;
+        // 点击模式下找到被点击画布所属面板：点击画布交给画布自己弹新详情，其余面板旧详情关闭；点击画布外则全部关闭
+        PaneView clickedPane = null;
+        for (var d = e.OriginalSource as DependencyObject; d != null && clickedPane == null; d = VisualTreeHelper.GetParent(d))
+        {
+            foreach (var tab in _tabs)
+            {
+                foreach (var p in tab.Panes)
+                {
+                    if (ReferenceEquals(p.Canvas, d)) { clickedPane = p; break; }
+                }
+                if (clickedPane != null) break;
+            }
+        }
+        foreach (var tab in _tabs)
+        {
+            foreach (var p in tab.Panes)
+            {
+                if (!ReferenceEquals(p, clickedPane)) p.DismissPinnedDetail();
+            }
+        }
     }
 
     internal void NotifyTextInputFocused() => _shortcutsBlockedByText = true;
