@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using DiskMap.Models;
@@ -35,10 +36,19 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<int, ToggleMenuFlyoutItem> _threadItems = new();
     private readonly Dictionary<int, ToggleMenuFlyoutItem> _fpsItems = new();
     private readonly Dictionary<int, ToggleMenuFlyoutItem> _themeItems = new();
+    private readonly Dictionary<int, ToggleMenuFlyoutItem> _detailModeItems = new();
+    private readonly Dictionary<string, ToggleMenuFlyoutItem> _languageItems = new();
+    private MenuFlyoutSubItem _languageSub;
+    private MenuFlyoutSubItem _detailModeSub;
+    private ToggleMenuFlyoutItem _freeSpaceItem;
+
+    public LocalizationService Loc => LocalizationService.Instance;
 
     internal List<DriveInfo> Drives => _drives;
     internal uint ScanThreads => _scanThreads;
     internal int RefreshFps => _refreshFps;
+    internal int DetailMode => Math.Clamp(_settings.DetailMode, 0, 1);
+    internal bool ShowFreeSpace => _settings.ShowFreeSpace;
     internal TreemapPalette Palette => _palette;
     internal ResourceDictionary RootResources => RootGrid.Resources;
     internal Grid HostRoot => RootGrid;
@@ -552,7 +562,34 @@ public sealed partial class MainWindow : Window
             });
             sp.Children.Add(new TextBlock
             {
-                Text = FileCategories.Names[c],
+                Text = FileCategories.DisplayName((byte)c),
+                FontSize = 11,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = fg,
+            });
+            LegendPanel.Children.Add(sp);
+        }
+        if (ShowFreeSpace)
+        {
+            var sp = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 5,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            sp.Children.Add(new Border
+            {
+                Width = 9,
+                Height = 9,
+                CornerRadius = new CornerRadius(2),
+                Background = new SolidColorBrush(pal.FreeSpaceFill),
+                BorderBrush = new SolidColorBrush(pal.FreeStroke),
+                BorderThickness = new Thickness(1),
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            sp.Children.Add(new TextBlock
+            {
+                Text = L10n.Get("剩余空间"),
                 FontSize = 11,
                 VerticalAlignment = VerticalAlignment.Center,
                 Foreground = fg,
@@ -567,7 +604,7 @@ public sealed partial class MainWindow : Window
     {
         if (pane == null || _active == null || !ReferenceEquals(pane, _active.ActivePane)) return;
         var st = pane.State;
-        StatusText.Text = string.IsNullOrEmpty(st.LatestStatus) ? "就绪" : st.LatestStatus;
+        StatusText.Text = string.IsNullOrEmpty(st.LatestStatus) ? L10n.Get("就绪") : st.LatestStatus;
         StatusRight.Text = st.StatusRight ?? string.Empty;
     }
 
@@ -624,24 +661,29 @@ public sealed partial class MainWindow : Window
 
     private void BuildSettingsMenu()
     {
+        _threadItems.Clear();
+        _fpsItems.Clear();
+        _themeItems.Clear();
+        _detailModeItems.Clear();
+        _languageItems.Clear();
         _settingsMenu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
 
-        var threadSub = new MenuFlyoutSubItem { Text = "扫描线程" };
+        var threadSub = new MenuFlyoutSubItem { Text = L10n.Get("扫描线程") };
         foreach (int t in new[] { 0, 4, 8, 16, 32 })
         {
-            var item = new ToggleMenuFlyoutItem { Text = t == 0 ? "自动" : $"{t} 线程", Tag = t };
+            var item = new ToggleMenuFlyoutItem { Text = t == 0 ? L10n.Get("自动") : L10n.Fmt("{0} 线程", t), Tag = t };
             item.Click += ThreadItem_Click;
             _threadItems[t] = item;
             threadSub.Items.Add(item);
         }
         _settingsMenu.Items.Add(threadSub);
 
-        var fpsSub = new MenuFlyoutSubItem { Text = "实时刷新率" };
+        var fpsSub = new MenuFlyoutSubItem { Text = L10n.Get("实时刷新率") };
         foreach (int fps in new[] { 1, 5, 10, 15, 20, 30, 60 })
         {
             var item = new ToggleMenuFlyoutItem
             {
-                Text = fps == 10 ? "10 fps（默认）" : $"{fps} fps",
+                Text = fps == 10 ? L10n.Get("10 fps（默认）") : L10n.Fmt("{0} fps", fps),
                 Tag = fps,
             };
             item.Click += FpsItem_Click;
@@ -650,12 +692,12 @@ public sealed partial class MainWindow : Window
         }
         _settingsMenu.Items.Add(fpsSub);
 
-        var themeSub = new MenuFlyoutSubItem { Text = "外观主题" };
+        var themeSub = new MenuFlyoutSubItem { Text = L10n.Get("外观主题") };
         foreach (int th in new[] { 0, 1, 2 })
         {
             var item = new ToggleMenuFlyoutItem
             {
-                Text = th == 0 ? "跟随系统" : th == 1 ? "浅色" : "深色",
+                Text = th == 0 ? L10n.Get("跟随系统") : th == 1 ? L10n.Get("浅色") : L10n.Get("深色"),
                 Tag = th,
             };
             item.Click += ThemeItem_Click;
@@ -664,14 +706,44 @@ public sealed partial class MainWindow : Window
         }
         _settingsMenu.Items.Add(themeSub);
 
+        var detailModeSub = new MenuFlyoutSubItem { Text = L10n.Get("详情显示方式") };
+        foreach (int m in new[] { 0, 1 })
+        {
+            var item = new ToggleMenuFlyoutItem
+            {
+                Text = m == 0 ? L10n.Get("悬停时显示详情") : L10n.Get("点击时显示详情"),
+                Tag = m,
+            };
+            item.Click += DetailModeItem_Click;
+            _detailModeItems[m] = item;
+            detailModeSub.Items.Add(item);
+        }
+        _settingsMenu.Items.Add(detailModeSub);
+        _detailModeSub = detailModeSub;
+
+        _freeSpaceItem = new ToggleMenuFlyoutItem { Text = L10n.Get("显示剩余空间") };
+        _freeSpaceItem.Click += FreeSpaceItem_Click;
+        _settingsMenu.Items.Add(_freeSpaceItem);
+
+        var langSub = new MenuFlyoutSubItem { Text = L10n.Get("界面语言") };
+        foreach (var option in LocalizationService.Instance.Languages)
+        {
+            var item = new ToggleMenuFlyoutItem { Text = option.DisplayName, Tag = option.Code };
+            item.Click += LanguageItem_Click;
+            _languageItems[option.Code] = item;
+            langSub.Items.Add(item);
+        }
+        _settingsMenu.Items.Add(langSub);
+        _languageSub = langSub;
+
         _settingsMenu.Items.Add(new MenuFlyoutSeparator());
 
-        var exportItem = new MenuFlyoutItem { Text = "导出当前视图为 TSV..." };
+        var exportItem = new MenuFlyoutItem { Text = L10n.Get("导出当前视图为 TSV...") };
         exportItem.Icon = new FontIcon { Glyph = "\uE74E" };
         exportItem.Click += ExportTsv_Click;
         _settingsMenu.Items.Add(exportItem);
 
-        var aboutItem = new MenuFlyoutItem { Text = "关于 DiskMap" };
+        var aboutItem = new MenuFlyoutItem { Text = L10n.Get("关于 DiskMap") };
         aboutItem.Icon = new FontIcon { Glyph = "\uE946" };
         aboutItem.Click += About_Click;
         _settingsMenu.Items.Add(aboutItem);
@@ -679,6 +751,9 @@ public sealed partial class MainWindow : Window
         UpdateThreadMenuChecks();
         UpdateFpsMenuChecks();
         UpdateThemeMenuChecks();
+        UpdateDetailModeMenuChecks();
+        UpdateFreeSpaceMenuCheck();
+        UpdateLanguageMenuChecks();
     }
 
     private void SettingsButton_Click(object sender, RoutedEventArgs e)
@@ -689,9 +764,13 @@ public sealed partial class MainWindow : Window
     internal void ShowSettingsMenu(FrameworkElement anchor)
     {
         if (_settingsMenu == null) return;
+        RefreshLanguageMenuItems();
         UpdateThreadMenuChecks();
         UpdateFpsMenuChecks();
         UpdateThemeMenuChecks();
+        UpdateDetailModeMenuChecks();
+        UpdateFreeSpaceMenuCheck();
+        UpdateLanguageMenuChecks();
         _settingsMenu.ShowAt(anchor);
     }
 
@@ -710,6 +789,121 @@ public sealed partial class MainWindow : Window
     {
         int t = Math.Clamp(_settings.Theme, 0, 2);
         foreach (var kv in _themeItems) kv.Value.IsChecked = kv.Key == t;
+    }
+
+    private void UpdateDetailModeMenuChecks()
+    {
+        int m = Math.Clamp(_settings.DetailMode, 0, 1);
+        foreach (var kv in _detailModeItems) kv.Value.IsChecked = kv.Key == m;
+    }
+
+    private void UpdateFreeSpaceMenuCheck()
+    {
+        if (_freeSpaceItem != null) _freeSpaceItem.IsChecked = _settings.ShowFreeSpace;
+    }
+
+    private void UpdateLanguageMenuChecks()
+    {
+        string cur = LocalizationService.Instance.CurrentLanguage;
+        string sel = string.IsNullOrEmpty(_settings.Language) ? LocalizationService.SystemLanguage : cur;
+        foreach (var kv in _languageItems) kv.Value.IsChecked = string.Equals(kv.Key, sel, StringComparison.OrdinalIgnoreCase);
+    }
+
+    // 语言列表可能变化（用户在 lang 目录放入新文件），每次打开菜单时增量同步下拉项
+    private void RefreshLanguageMenuItems()
+    {
+        LocalizationService.Instance.ReloadLanguages();
+        foreach (var kv in _languageItems.ToList())
+        {
+            if (!LocalizationService.Instance.Languages.Any(o => string.Equals(o.Code, kv.Key, StringComparison.OrdinalIgnoreCase)))
+            {
+                _languageSub?.Items.Remove(kv.Value);
+                _languageItems.Remove(kv.Key);
+            }
+        }
+        foreach (var option in LocalizationService.Instance.Languages)
+        {
+            if (_languageItems.ContainsKey(option.Code)) continue;
+            var item = new ToggleMenuFlyoutItem { Text = option.DisplayName, Tag = option.Code };
+            item.Click += LanguageItem_Click;
+            _languageItems[option.Code] = item;
+            int idx = _languageSub.Items.Count > 0 ? 0 : 0;
+            _languageSub.Items.Insert(idx, item);
+        }
+        foreach (var option in LocalizationService.Instance.Languages)
+        {
+            if (_languageItems.TryGetValue(option.Code, out var item)) item.Text = option.DisplayName;
+        }
+        if (_languageSub != null) _languageSub.Text = L10n.Get("界面语言");
+    }
+
+    private void LanguageItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement fe)
+        {
+            string code = fe.Tag?.ToString() ?? LocalizationService.SystemLanguage;
+            _settings.Language = code;
+            _settings.Save();
+            LocalizationService.Instance.SetLanguage(code);
+            ApplyLocalizationToUI();
+            UpdateLanguageMenuChecks();
+            // 底部状态栏是 x:Bind 一次性绑定，运行期切换语言不会自动重算，这里手动刷新一次
+            RefreshBottomStatusBar();
+        }
+    }
+
+    /// <summary>手动刷新底部状态栏文本（含“就绪”及右侧提示）。</summary>
+    private void RefreshBottomStatusBar()
+    {
+        ScanState st = _active?.ActivePane?.State;
+        StatusText.Text = st == null || string.IsNullOrEmpty(st.LatestStatus)
+            ? L10n.Get("就绪")
+            : st.LatestStatus;
+        StatusRight.Text = st?.StatusRight ?? string.Empty;
+    }
+
+    /// <summary>语言切换后刷新所有已构建的界面文本。</summary>
+    private void ApplyLocalizationToUI()
+    {
+        Bindings?.Update();
+        UpdateLegend();
+        foreach (var ws in _tabs)
+        {
+            RefreshTabHeader(ws);
+            foreach (var p in ws.Panes) p.RefreshLocalization();
+        }
+        if (_languageSub != null) _languageSub.Text = L10n.Get("界面语言");
+        if (_settingsMenu != null)
+        {
+            // 重建菜单以刷新各项文本
+            BuildSettingsMenu();
+        }
+    }
+
+    private void DetailModeItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement fe && int.TryParse(fe.Tag?.ToString(), out int m))
+        {
+            _settings.DetailMode = Math.Clamp(m, 0, 1);
+            _settings.Save();
+            UpdateDetailModeMenuChecks();
+            // 立即让所有已打开的面板应用新模式（隐藏当前详情浮层）
+            foreach (var ws in _tabs)
+                foreach (var p in ws.Panes)
+                    p.ApplyDetailMode();
+        }
+    }
+
+    private void FreeSpaceItem_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.ShowFreeSpace = !_settings.ShowFreeSpace;
+        _settings.Save();
+        UpdateFreeSpaceMenuCheck();
+        UpdateLegend();
+        // 立即让所有已打开的面板重新布局（占位块按新开关显示/隐藏）
+        foreach (var ws in _tabs)
+            foreach (var p in ws.Panes)
+                p.ApplyFreeSpaceOption();
     }
 
     private void ThemeItem_Click(object sender, RoutedEventArgs e)
@@ -771,28 +965,28 @@ public sealed partial class MainWindow : Window
         var st = pane?.State;
         if (st?.View == null || st.Result == null)
         {
-            ShowMessage("无法导出", "请先完成一次扫描。", InfoBarSeverity.Warning);
+            ShowMessage(L10n.Get("无法导出"), L10n.Get("请先完成一次扫描。"), InfoBarSeverity.Warning);
             return;
         }
         try
         {
             var picker = new FileSavePicker();
             picker.SuggestedFileName = "DiskMap_" + SanitizeFileName(st.Result.RootName);
-            picker.FileTypeChoices.Add("TSV 报告", new List<string> { ".tsv" });
+            picker.FileTypeChoices.Add(L10n.Get("TSV 报告"), new List<string> { ".tsv" });
             WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
             var file = await picker.PickSaveFileAsync();
             if (file == null) return;
             var view = st.View;
             string path = file.Path;
-            st.LatestStatus = "正在导出 TSV...";
+            st.SetStatus("正在导出 TSV...");
             NotifyPaneStatus(pane);
             await Task.Run(() => ReportWriter.WriteTsv(view, path));
-            st.LatestStatus = $"已导出 TSV：{path}（{new FileInfo(path).Length:N0} 字节）";
+            st.SetStatus("已导出 TSV：{0}（{1} 字节）", path, $"{new FileInfo(path).Length:N0}");
             NotifyPaneStatus(pane);
         }
         catch (Exception ex)
         {
-            ShowMessage("导出失败", ex.Message, InfoBarSeverity.Error);
+            ShowMessage(L10n.Get("导出失败"), ex.Message, InfoBarSeverity.Error);
         }
     }
 
@@ -801,9 +995,17 @@ public sealed partial class MainWindow : Window
         var dialog = new ContentDialog
         {
             XamlRoot = RootGrid.XamlRoot,
-            Title = "关于 DiskMap 1.1.0",
-            Content = "极速磁盘空间分析工具\n\n· 扫描核心：Rust 多线程 FindFirstFileExW，稀疏/压缩文件按实际占用统计\n· 扫描过程中按已扫描内容实时重排矩形树图（刷新率可在设置中调整，默认 10 fps）\n· 界面：WinUI 3 (Fluent Design) + Win2D 矩形树图\n· 分屏：每个容器都是完整独立面板（自带工具栏与树图）\n\n命令行用法（同一可执行文件）：\nDiskMap.exe scan <路径> [--out report.tsv] [--filter 表达式] [--threads N] [--top N] [--json file] [--csv file]\n\n双击文件夹方块放大查看；右键方块打开资源管理器或复制路径。",
-            CloseButtonText = "关闭",
+            Title = L10n.Get("关于 DiskMap 1.1.0"),
+            Content = string.Join("\n\n",
+                L10n.Get("极速磁盘空间分析工具"),
+                L10n.Get("· 扫描核心：Rust 多线程 FindFirstFileExW，稀疏/压缩文件按实际占用统计") + "\n" +
+                L10n.Get("· 扫描过程中按已扫描内容实时重排矩形树图（刷新率可在设置中调整，默认 10 fps）") + "\n" +
+                L10n.Get("· 界面：WinUI 3 (Fluent Design) + Win2D 矩形树图") + "\n" +
+                L10n.Get("· 分屏：每个容器都是完整独立面板（自带工具栏与树图）"),
+                L10n.Get("命令行用法（同一可执行文件）：") + "\n" +
+                "DiskMap.exe scan <path> [--out report.tsv] [--filter expr] [--threads N] [--top N] [--json file] [--csv file]",
+                L10n.Get("双击文件夹方块放大查看；右键方块打开资源管理器或复制路径。")),
+            CloseButtonText = L10n.Get("关闭"),
             DefaultButton = ContentDialogButton.Close,
         };
         await dialog.ShowAsync();

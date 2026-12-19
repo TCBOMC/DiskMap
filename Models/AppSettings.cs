@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Text.Json;
+using DiskMap.Services;
 
 namespace DiskMap.Models;
 
@@ -11,6 +12,9 @@ public sealed class AppSettings
     public int Threads { get; set; } = 0; // 0 = auto
     public int Theme { get; set; } = 0;   // 0 = system, 1 = light, 2 = dark
     public int RefreshFps { get; set; } = 10;
+    public string Language { get; set; } = LocalizationService.SystemLanguage; // "" = 跟随系统
+    public int DetailMode { get; set; } = 0; // 0 = 悬停时显示详情, 1 = 点击时显示详情
+    public bool ShowFreeSpace { get; set; } = false; // 是否在盘符根视图显示剩余空间占位
 
     private static string SettingsDir =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DiskMap");
@@ -29,6 +33,7 @@ public sealed class AppSettings
                     s.Threads = Math.Clamp(s.Threads, 0, 64);
                     s.Theme = Math.Clamp(s.Theme, 0, 2);
                     s.RefreshFps = Math.Clamp(s.RefreshFps <= 0 ? 10 : s.RefreshFps, 1, 60);
+                    s.DetailMode = Math.Clamp(s.DetailMode, 0, 1);
                     return s;
                 }
             }

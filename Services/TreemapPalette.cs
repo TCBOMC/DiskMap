@@ -19,6 +19,9 @@ public sealed class TreemapPalette
     public Color HoverBorder;
     public Color SelectBorder;
     public Color Accent;
+    public Color FreeSpaceFill;   // 剩余空间占位（灰绿，区别于文件分类色）
+    public Color FreeStroke;
+    public Color FreeLabel;
     public Color[] CategoryColors;
     public Color[] FolderAccents;
 
@@ -45,6 +48,9 @@ public sealed class TreemapPalette
                 HoverBorder = Rgb(0xFFFFFF),
                 SelectBorder = Rgb(0x60CDFF),
                 Accent = Rgb(0x60CDFF),
+                FreeSpaceFill = Rgb(0x3A4A3E),
+                FreeStroke = Rgb(0x5C6F60),
+                FreeLabel = Rgb(0xA9C4AE),
                 CategoryColors = new[]
                 {
                     Rgb(0x8B6CFF), // 视频
@@ -80,6 +86,9 @@ public sealed class TreemapPalette
             HoverBorder = Rgb(0x1F1F1F),
             SelectBorder = Rgb(0x0067C0),
             Accent = Rgb(0x0067C0),
+            FreeSpaceFill = Rgb(0xDDE8DF),
+            FreeStroke = Rgb(0xB9CCBD),
+            FreeLabel = Rgb(0x41614B),
             CategoryColors = new[]
             {
                 Rgb(0x6B5CE7),

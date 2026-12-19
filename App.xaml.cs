@@ -1,4 +1,6 @@
 using System;
+using DiskMap.Models;
+using DiskMap.Services;
 using Microsoft.UI.Xaml;
 
 namespace DiskMap;
@@ -26,6 +28,10 @@ public partial class App : Application
     {
         try
         {
+            var service = new LocalizationService();
+            Resources["Loc"] = service;
+            service.Initialize(AppSettings.Load().Language);
+
             var win = new MainWindow();
             win.Activate();
         }

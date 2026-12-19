@@ -32,6 +32,9 @@ public sealed class TreemapLayout
     public float Width { get; private set; }
     public float Height { get; private set; }
     public ulong TotalDisk { get; private set; }
+    // 剩余空间占位节点的 Node 值与 Kind 值（不对应真实扫描节点）
+    public const int FreeSpaceNode = -1;
+    public const byte FreeSpaceKind = 2;
 
     private struct Weighted
     {
@@ -40,17 +43,21 @@ public sealed class TreemapLayout
     }
 
     private ScanView _view;
+    private ulong _freeBytes;
 
-    public void Build(ScanView view, int viewRoot, float width, float height)
+    /// <summary>freeBytes 仅在根视图（viewRoot==0）时作为占位块参与布局；传 0 表示不显示。</summary>
+    public void Build(ScanView view, int viewRoot, float width, float height, ulong freeBytes = 0)
     {
         Boxes.Clear();
         ViewRoot = viewRoot;
         Width = width;
         Height = height;
         TotalDisk = 0;
+        _freeBytes = 0;
         if (view == null || viewRoot < 0 || viewRoot >= view.Count) return;
         _view = view;
         TotalDisk = view.Disk[viewRoot];
+        if (viewRoot == 0) _freeBytes = freeBytes;
         if (width < 8 || height < 8) return;
         var inner = new LayoutRect(OuterMargin, OuterMargin, width - OuterMargin * 2, height - OuterMargin * 2);
         LayoutChildren(viewRoot, inner, 0, 0);
@@ -75,6 +82,12 @@ public sealed class TreemapLayout
             items.Add(new Weighted { Node = c, Weight = w });
             total += w;
         }
+        // 剩余空间占位：只在根视图作为一个兄弟块参与布局，权重为可用字节数
+        if (node == ViewRoot && ViewRoot == 0 && _freeBytes > 0)
+        {
+            items.Add(new Weighted { Node = FreeSpaceNode, Weight = _freeBytes });
+            total += _freeBytes;
+        }
         if (items.Count == 0 || total <= 0) return;
         items.Sort((a, b) => b.Weight.CompareTo(a.Weight));
         Squarify(items, total, rect, (nodeIdx, r) => Emit(nodeIdx, r, depth, visualDepth));
@@ -84,6 +97,15 @@ public sealed class TreemapLayout
     {
         if (r.W < MinDraw || r.H < MinDraw) return;
         if (Boxes.Count >= MaxBoxes) return;
+        if (node == FreeSpaceNode)
+        {
+            Boxes.Add(new TreemapBox
+            {
+                X = r.X, Y = r.Y, W = r.W, H = r.H, Node = FreeSpaceNode,
+                Kind = FreeSpaceKind, Depth = (byte)Math.Min(visualDepth, 255)
+            });
+            return;
+        }
         var view = _view;
         bool isDir = view.Data.GetNode(node).IsDir;
         byte d = (byte)Math.Min(visualDepth, 255);
