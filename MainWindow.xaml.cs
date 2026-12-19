@@ -191,11 +191,17 @@ public sealed partial class MainWindow : Window
                 if (clickedPane != null) break;
             }
         }
+        DismissAllPinnedDetails(clickedPane);
+    }
+
+    private void DismissAllPinnedDetails(PaneView except = null)
+    {
+        if (DetailMode != 1) return;
         foreach (var tab in _tabs)
         {
             foreach (var p in tab.Panes)
             {
-                if (!ReferenceEquals(p, clickedPane)) p.DismissPinnedDetail();
+                if (!ReferenceEquals(p, except)) p.DismissPinnedDetail();
             }
         }
     }
@@ -215,6 +221,13 @@ public sealed partial class MainWindow : Window
     // 文件操作快捷键（Ctrl+X/C/V、F2、Delete）：在窗口根节点接收后分发给当前活动面板
     private void RootGrid_KeyDown(object sender, KeyRoutedEventArgs e)
     {
+        // Esc 在点击模式下关闭详情浮窗；放在文本输入拦截之前，保证输入框有焦点时也能关闭
+        if (e.Key == Windows.System.VirtualKey.Escape && DetailMode == 1)
+        {
+            DismissAllPinnedDetails();
+            e.Handled = true;
+            return;
+        }
         if (_shortcutsBlockedByText) return;
         bool ctrl = (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control)
             & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
