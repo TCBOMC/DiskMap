@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Text.Json;
+using DiskMap.Services;
 
 namespace DiskMap.Models;
 
@@ -11,6 +12,7 @@ public sealed class AppSettings
     public int Threads { get; set; } = 0; // 0 = auto
     public int Theme { get; set; } = 0;   // 0 = system, 1 = light, 2 = dark
     public int RefreshFps { get; set; } = 10;
+    public string Language { get; set; } = LocalizationService.SystemLanguage; // "" = 跟随系统
 
     private static string SettingsDir =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DiskMap");

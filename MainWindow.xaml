@@ -177,7 +177,7 @@
                     Style="{StaticResource TitleBarButtonStyle}"
                     VerticalAlignment="Top"
                     Click="SettingsButton_Click"
-                    ToolTipService.ToolTip="设置与导出">
+                    ToolTipService.ToolTip="{x:Bind Loc.Get('设置与导出')}">
                     <PathIcon
                         Width="12"
                         Height="8"
@@ -224,7 +224,7 @@
             <TextBlock
                 x:Name="StatusText"
                 Grid.Column="0"
-                Text="就绪"
+                Text="{x:Bind Loc.Get('就绪')}"
                 FontSize="12"
                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                 TextTrimming="CharacterEllipsis" />
@@ -309,7 +309,7 @@
                             Background="Transparent"
                             BorderThickness="0"
                             Click="ToastClose_Click"
-                            ToolTipService.ToolTip="关闭">
+                            ToolTipService.ToolTip="{x:Bind Loc.Get('关闭')}">
                             <FontIcon Glyph="&#xE711;" FontSize="10" />
                         </Button>
                     </Grid>
@@ -365,7 +365,7 @@
                             Background="Transparent"
                             BorderThickness="0"
                             Click="ToastClose_Click"
-                            ToolTipService.ToolTip="关闭">
+                            ToolTipService.ToolTip="{x:Bind Loc.Get('关闭')}">
                             <FontIcon Glyph="&#xE711;" FontSize="10" />
                         </Button>
                     </Grid>

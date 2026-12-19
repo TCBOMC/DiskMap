@@ -29,9 +29,9 @@ public sealed partial class MainWindow
     private static string PaneDisplayTitle(PaneView pane)
     {
         var st = pane?.State;
-        if (st == null) return "新标签页";
+        if (st == null) return L10n.Get("新标签页");
         string src = !string.IsNullOrEmpty(st.RootPath) ? st.RootPath : st.PathInput;
-        if (string.IsNullOrWhiteSpace(src)) return "新标签页";
+        if (string.IsNullOrWhiteSpace(src)) return L10n.Get("新标签页");
         try
         {
             string trimmed = src.Trim().Trim('"').TrimEnd('\\');
@@ -52,12 +52,12 @@ public sealed partial class MainWindow
         var pane = ws.ActivePane;
         var st = pane?.State;
         string title = PaneDisplayTitle(pane);
-        if (st != null && st.Scanning) title += " · 扫描中";
+        if (st != null && st.Scanning) title += L10n.Get("· 扫描中");
         if (ws.HeaderTitle != null) ws.HeaderTitle.Text = title;
         else ws.Item.Header = title;
-        string tip = st == null ? "新标签页"
+        string tip = st == null ? L10n.Get("新标签页")
             : !string.IsNullOrEmpty(st.RootPath) ? st.RootPath
-            : !string.IsNullOrEmpty(st.PathInput) ? st.PathInput : "新标签页";
+            : !string.IsNullOrEmpty(st.PathInput) ? st.PathInput : L10n.Get("新标签页");
         ToolTipService.SetToolTip(ws.Item, tip);
     }
 
@@ -73,7 +73,7 @@ public sealed partial class MainWindow
     <ColumnDefinition Width="Auto" />
   </Grid.ColumnDefinitions>
   <TextBlock Grid.Column="0" VerticalAlignment="Center" />
-  <Button Grid.Column="1" ToolTipService.ToolTip="向右分屏">
+  <Button Grid.Column="1" ToolTipService.ToolTip="x">
     <Viewbox Width="16" Height="16" Stretch="Uniform">
       <PathIcon Width="24" Height="24"
                 Data="M6.25 3 H17.75 A3.25 3.25 0 0 1 21 6.25 V17.75 A3.25 3.25 0 0 1 17.75 21 H6.25 A3.25 3.25 0 0 1 3 17.75 V6.25 A3.25 3.25 0 0 1 6.25 3 Z M6.25 4.5 C5.28 4.5 4.5 5.28 4.5 6.25 V17.75 C4.5 18.72 5.28 19.5 6.25 19.5 H11.25 V4.5 Z M17.75 19.5 C18.72 19.5 19.5 18.72 19.5 17.75 V12.75 H12.75 V19.5 Z M19.5 11.25 V6.25 C19.5 5.28 18.72 4.5 17.75 4.5 H12.75 V11.25 Z" />
@@ -100,6 +100,7 @@ public sealed partial class MainWindow
             ws.SplitButton.HorizontalContentAlignment = HorizontalAlignment.Center;
             ws.SplitButton.VerticalContentAlignment = VerticalAlignment.Center;
         }
+        Microsoft.UI.Xaml.Controls.ToolTipService.SetToolTip(ws.SplitButton, L10n.Get("向右分屏"));
         ws.SplitButton.Click += SplitButton_Click;
         ws.SplitButton.PointerPressed += (_, _) => _splitButtonPressed = true;
         ws.Item.Header = root;

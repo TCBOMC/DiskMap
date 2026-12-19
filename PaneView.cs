@@ -42,7 +42,7 @@ internal sealed class ScanState
     // 多选：SelectedNodes 保存全部选中节点（含主选项 SelectedNode），SelectionAnchor 为 Shift 范围选择的锚点
     public readonly HashSet<int> SelectedNodes = new();
     public int SelectionAnchor = -1;
-    public string LatestStatus = "就绪";
+    public string LatestStatus = L10n.Get("就绪");
     public string StatusRight = "";
     public string PendingViewRootPath;
     public string PendingSelectPath;
@@ -132,6 +132,7 @@ internal sealed class PaneView
     private readonly TextBlock _tipExtra;
     private readonly List<TextBlock> _tipSecondaryTexts = new();
     private TextBlock _emptySubtitle;
+    private TextBlock _emptyTitle;
 
     private CanvasTextFormat _fmtFolderHeader;
     private CanvasTextFormat _fmtFileLabel;
@@ -179,9 +180,9 @@ internal sealed class PaneView
             Spacing = 4,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        BackButton = MakeToolbarButton("\uE72B", 13, "后退");
-        UpButton = MakeToolbarButton("\uE74A", 13, "上一级文件夹");
-        HomeButton = MakeToolbarButton("\uE80F", 13, "返回扫描根目录");
+        BackButton = MakeToolbarButton("\uE72B", 13, L10n.Get("后退"));
+        UpButton = MakeToolbarButton("\uE74A", 13, L10n.Get("上一级文件夹"));
+        HomeButton = MakeToolbarButton("\uE80F", 13, L10n.Get("返回扫描根目录"));
         BackButton.Click += (_, _) => GoBack();
         UpButton.Click += (_, _) => GoUp();
         HomeButton.Click += (_, _) => { if (State.View != null && State.ViewRoot != 0) NavigateTo(0, true); };
@@ -194,12 +195,12 @@ internal sealed class PaneView
         PathBox = new AutoSuggestBox
         {
             Height = 32,
-            PlaceholderText = "输入或选择要扫描的磁盘 / 文件夹路径",
+            PlaceholderText = L10n.Get("输入或选择要扫描的磁盘 / 文件夹路径"),
             MaxSuggestionListHeight = 320,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        ToolTipService.SetToolTip(PathBox, "输入路径自动提示子文件夹，按 Enter 开始扫描");
+        ToolTipService.SetToolTip(PathBox, L10n.Get("输入路径自动提示子文件夹，按 Enter 开始扫描"));
         PathBox.TextChanged += PathBox_TextChanged;
         PathBox.SuggestionChosen += PathBox_SuggestionChosen;
         PathBox.QuerySubmitted += PathBox_QuerySubmitted;
@@ -207,7 +208,7 @@ internal sealed class PaneView
         Grid.SetColumn(PathBox, 1);
         _toolbar.Children.Add(PathBox);
 
-        BrowseButton = MakeToolbarButton("\uE8B7", 15, "浏览文件夹");
+        BrowseButton = MakeToolbarButton("\uE8B7", 15, L10n.Get("浏览文件夹"));
         BrowseButton.Width = 40;
         BrowseButton.Click += BrowseButton_Click;
         Grid.SetColumn(BrowseButton, 2);
@@ -218,11 +219,11 @@ internal sealed class PaneView
             Width = FilterBoxMaxWidth,
             MaxWidth = FilterBoxMaxWidth,
             Height = 32,
-            PlaceholderText = "过滤: *.mp4;>1GB;|*.tmp",
+            PlaceholderText = L10n.Get("过滤: *.mp4;>1GB;|*.tmp"),
             VerticalAlignment = VerticalAlignment.Center,
         };
         ToolTipService.SetToolTip(FilterBox,
-            "SpaceSniffer 风格过滤：文件名掩码(* ?)；大小(> < >= <=，如 >100MB)；排除前缀 |；文件夹掩码 \\name；多项用 ; 分隔");
+            L10n.Get("SpaceSniffer 风格过滤：文件名掩码(* ?)；大小(> < >= <=，如 >100MB)；排除前缀 |；文件夹掩码 \\name；多项用 ; 分隔"));
         FilterBox.TextChanged += FilterBox_TextChanged;
         FilterBox.KeyDown += FilterBox_KeyDown;
         FilterBox.GotFocus += (_, _) => _host.NotifyTextInputFocused();
@@ -237,16 +238,16 @@ internal sealed class PaneView
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
-            Content = new TextBlock { Text = "扫描" },
+            Content = new TextBlock { Text = L10n.Get("扫描") },
         };
         if (Application.Current.Resources.TryGetValue("AccentButtonStyle", out object accentStyle) && accentStyle is Style st)
             ScanButton.Style = st;
-        ToolTipService.SetToolTip(ScanButton, "开始扫描 (路径框中按 Enter 也可开始)");
+        ToolTipService.SetToolTip(ScanButton, L10n.Get("开始扫描 (路径框中按 Enter 也可开始)"));
         ScanButton.Click += (_, _) => StartScan(PathBox.Text);
         Grid.SetColumn(ScanButton, 4);
         _toolbar.Children.Add(ScanButton);
 
-        CloseButton = MakeToolbarButton("\uE8BB", 12, "关闭当前页面（分屏时关闭此容器）");
+        CloseButton = MakeToolbarButton("\uE8BB", 12, L10n.Get("关闭当前页面（分屏时关闭此容器）"));
         CloseButton.Click += (_, _) => _host.ClosePane(this);
         Grid.SetColumn(CloseButton, 5);
         _toolbar.Children.Add(CloseButton);
@@ -259,7 +260,7 @@ internal sealed class PaneView
             VerticalContentAlignment = VerticalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             Visibility = Visibility.Collapsed,
-            Content = new TextBlock { Text = "取消" },
+            Content = new TextBlock { Text = L10n.Get("取消") },
         };
         CancelButton.Click += (_, _) =>
         {
@@ -267,7 +268,7 @@ internal sealed class PaneView
             {
                 State.Session.Cancel();
                 CancelButton.IsEnabled = false;
-                State.LatestStatus = "正在取消扫描...";
+                State.LatestStatus = L10n.Get("正在取消扫描...");
                 _host.NotifyPaneStatus(this);
             }
         };
@@ -308,7 +309,7 @@ internal sealed class PaneView
         _contentGrid.Children.Add(Canvas);
 
         // 悬停详情面板
-        _tipKind = new TextBlock { Text = "文件夹", FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+        _tipKind = new TextBlock { Text = L10n.Get("文件夹"), FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
         _tipKind.Foreground = MainWindow.ThemeBrushStatic("AccentTextFillColorPrimaryBrush");
         _tipName = new TextBlock { Text = "", FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
         _tipPath = new TextBlock { Text = "", FontSize = 11, TextWrapping = TextWrapping.Wrap };
@@ -338,10 +339,10 @@ internal sealed class PaneView
             tipGrid.Children.Add(vb);
             value = vb;
         }
-        AddTipRow(0, "占用空间", out _tipDisk);
-        AddTipRow(1, "逻辑大小", out _tipLogical);
-        AddTipRow(2, "占当前视图", out _tipShare);
-        AddTipRow(3, "占扫描根目录", out _tipShareRoot);
+        AddTipRow(0, L10n.Get("占用空间"), out _tipDisk);
+        AddTipRow(1, L10n.Get("逻辑大小"), out _tipLogical);
+        AddTipRow(2, L10n.Get("占当前视图"), out _tipShare);
+        AddTipRow(3, L10n.Get("占扫描根目录"), out _tipShareRoot);
         _tipExtra = new TextBlock { Text = "", FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = sec };
 
         var tipStack = new StackPanel { Spacing = 8 };
@@ -560,19 +561,20 @@ internal sealed class PaneView
         art.Children.Add(b3);
         panel.Children.Add(art);
 
-        panel.Children.Add(new TextBlock
+        _emptyTitle = new TextBlock
         {
-            Text = "选择一个磁盘或文件夹开始扫描",
+            Text = L10n.Get("选择一个磁盘或文件夹开始扫描"),
             FontSize = 18,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             HorizontalAlignment = HorizontalAlignment.Center,
             TextAlignment = TextAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 6, 0, 0),
-        });
+        };
+        panel.Children.Add(_emptyTitle);
         _emptySubtitle = new TextBlock
         {
-            Text = "Rust 多线程极速扫描 · 矩形树图直观展示空间占用",
+            Text = L10n.Get("Rust 多线程极速扫描 · 矩形树图直观展示空间占用"),
             FontSize = 13,
             Foreground = MainWindow.ThemeBrushStatic("TextFillColorSecondaryBrush"),
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -605,7 +607,7 @@ internal sealed class PaneView
                 ulong total = (ulong)Math.Max(0L, d.TotalSize);
                 content = total > 0
                     ? $"{label}  ·  {Fmt.Human(total - free)} / {Fmt.Human(total)}"
-                    : $"{label}  ·  空闲 {Fmt.Human(free)}";
+                    : L10n.Fmt("{0}  ·  空闲 {1}", label, Fmt.Human(free));
             }
             catch
             {
@@ -716,7 +718,7 @@ internal sealed class PaneView
         ContentCard.BorderThickness = new Thickness(1);
         ContentCard.BorderBrush = MainWindow.ThemeBrushStatic("CardStrokeColorDefaultBrush");
         State.View = null;
-        State.LatestStatus = "就绪";
+        State.LatestStatus = L10n.Get("就绪");
         State.StatusRight = "";
         _emptyState.Visibility = Visibility.Visible;
         CancelButton.Visibility = Visibility.Collapsed;
@@ -856,7 +858,7 @@ internal sealed class PaneView
         }
         catch (Exception ex)
         {
-            _host.ShowMessage("无法选择文件夹", ex.Message, InfoBarSeverity.Warning);
+            _host.ShowMessage(L10n.Get("无法选择文件夹"), ex.Message, InfoBarSeverity.Warning);
         }
     }
 
@@ -909,12 +911,12 @@ internal sealed class PaneView
         string root = ScanSession.NormalizeRoot(rawPath ?? string.Empty);
         if (root.Length == 0)
         {
-            _host.ShowMessage("无法扫描", "请输入要扫描的磁盘或文件夹路径。", InfoBarSeverity.Warning);
+            _host.ShowMessage(L10n.Get("无法扫描"), L10n.Get("请输入要扫描的磁盘或文件夹路径。"), InfoBarSeverity.Warning);
             return;
         }
         if (!Directory.Exists(root))
         {
-            _host.ShowMessage("无法扫描", $"找不到目录：{root}", InfoBarSeverity.Error);
+            _host.ShowMessage(L10n.Get("无法扫描"), L10n.Fmt("找不到目录：{0}", root), InfoBarSeverity.Error);
             return;
         }
         StopWatcher();
@@ -940,7 +942,7 @@ internal sealed class PaneView
         }
         catch (Exception ex)
         {
-            _host.ShowMessage("无法扫描", ex.Message, InfoBarSeverity.Error);
+            _host.ShowMessage(L10n.Get("无法扫描"), ex.Message, InfoBarSeverity.Error);
             return;
         }
         State.Session = session;
@@ -957,7 +959,7 @@ internal sealed class PaneView
         _pointerInCanvas = false;
         HideHoverTip();
         SetScanningUi(true, root);
-        State.LatestStatus = $"正在扫描 {root} ...";
+        State.LatestStatus = L10n.Fmt("正在扫描 {0} ...", root);
         State.StatusRight = "";
         _host.NotifyPaneTitle(this);
         _host.NotifyPaneStatus(this);
@@ -1008,6 +1010,42 @@ internal sealed class PaneView
         HideHoverTip();
     }
 
+    /// <summary>语言切换后刷新本面板已构建的静态文本（工具栏提示、占位符、按钮、悬停标签、空状态、状态栏）。</summary>
+    internal void RefreshLocalization()
+    {
+        if (_disposed) return;
+        ToolTipService.SetToolTip(BackButton, L10n.Get("后退"));
+        ToolTipService.SetToolTip(UpButton, L10n.Get("上一级文件夹"));
+        ToolTipService.SetToolTip(HomeButton, L10n.Get("返回扫描根目录"));
+        PathBox.PlaceholderText = L10n.Get("输入或选择要扫描的磁盘 / 文件夹路径");
+        ToolTipService.SetToolTip(PathBox, L10n.Get("输入路径自动提示子文件夹，按 Enter 开始扫描"));
+        ToolTipService.SetToolTip(BrowseButton, L10n.Get("浏览文件夹"));
+        FilterBox.PlaceholderText = L10n.Get("过滤: *.mp4;>1GB;|*.tmp");
+        ToolTipService.SetToolTip(FilterBox,
+            L10n.Get("SpaceSniffer 风格过滤：文件名掩码(* ?)；大小(> < >= <=，如 >100MB)；排除前缀 |；文件夹掩码 \\name；多项用 ; 分隔"));
+        if (ScanButton.Content is TextBlock scanLbl) scanLbl.Text = L10n.Get("扫描");
+        ToolTipService.SetToolTip(ScanButton, L10n.Get("开始扫描 (路径框中按 Enter 也可开始)"));
+        ToolTipService.SetToolTip(CloseButton, L10n.Get("关闭当前页面（分屏时关闭此容器）"));
+        if (CancelButton.Content is TextBlock cancelLbl) cancelLbl.Text = L10n.Get("取消");
+
+        _tipKind.Text = L10n.Get("文件夹");
+        if (_tipSecondaryTexts.Count >= 4)
+        {
+            _tipSecondaryTexts[0].Text = L10n.Get("占用空间");
+            _tipSecondaryTexts[1].Text = L10n.Get("逻辑大小");
+            _tipSecondaryTexts[2].Text = L10n.Get("占当前视图");
+            _tipSecondaryTexts[3].Text = L10n.Get("占扫描根目录");
+        }
+        if (_emptySubtitle != null) _emptySubtitle.Text = L10n.Get("Rust 多线程极速扫描 · 矩形树图直观展示空间占用");
+        if (_emptyTitle != null) _emptyTitle.Text = L10n.Get("选择一个磁盘或文件夹开始扫描");
+
+        State.LatestStatus = State.Scanning
+            ? State.LatestStatus
+            : ComputeStatusAfterScan();
+        UpdateStatusRightView();
+        _host.NotifyPaneStatus(this);
+    }
+
     private void SetScanningUi(bool scanning, string root)
     {
         ScanButton.IsEnabled = !scanning;
@@ -1021,7 +1059,7 @@ internal sealed class PaneView
         if (scanning)
         {
             _emptyState.Visibility = Visibility.Collapsed;
-            State.LatestStatus = $"正在扫描 {root} ...";
+            State.LatestStatus = L10n.Fmt("正在扫描 {0} ...", root);
             State.StatusRight = "";
             BackButton.IsEnabled = false;
             UpButton.IsEnabled = false;
@@ -1112,8 +1150,8 @@ internal sealed class PaneView
         catch (Exception ex)
         {
             CrashLog.Write("PollTimer_Tick", ex);
-            Abort("扫描失败");
-            _host.ShowMessage("扫描后处理失败", ex.Message, InfoBarSeverity.Error);
+            Abort(L10n.Get("扫描失败"));
+            _host.ShowMessage(L10n.Get("扫描后处理失败"), ex.Message, InfoBarSeverity.Error);
         }
     }
 
@@ -1134,7 +1172,7 @@ internal sealed class PaneView
         }
         catch
         {
-            Abort("就绪");
+            Abort(L10n.Get("就绪"));
             return;
         }
         if (p.State == DmNative.StateRunning)
@@ -1160,23 +1198,23 @@ internal sealed class PaneView
                 }
             }
             State.LatestStatus =
-                $"正在扫描 {currentRoot} · 文件夹 {Fmt.Count(p.Dirs)} · 文件 {Fmt.Count(p.Files)} · 占用 {Fmt.Human(p.Disk)} · {p.ElapsedMs / 1000.0:0.0} 秒";
+                L10n.Fmt("正在扫描 {0} · 文件夹 {1} · 文件 {2} · 占用 {3} · {4} 秒", currentRoot, Fmt.Count(p.Dirs), Fmt.Count(p.Files), Fmt.Human(p.Disk), $"{p.ElapsedMs / 1000.0:0.0}");
             _host.NotifyPaneStatus(this);
             return;
         }
 
         if (p.State == DmNative.StateCancelled)
         {
-            Abort("已取消扫描");
+            Abort(L10n.Get("已取消扫描"));
             return;
         }
         if (p.State == DmNative.StateError)
         {
-            string message = p.ErrorCode == 1 ? "路径无效或不是文件夹：" + currentRoot : "扫描线程启动失败。";
-            Abort("就绪");
-            State.LatestStatus = "扫描失败";
+            string message = p.ErrorCode == 1 ? L10n.Fmt("路径无效或不是文件夹：{0}", currentRoot) : L10n.Get("扫描线程启动失败。");
+            Abort(L10n.Get("就绪"));
+            State.LatestStatus = L10n.Get("扫描失败");
             _host.NotifyPaneStatus(this);
-            _host.ShowMessage("扫描失败", message, InfoBarSeverity.Error);
+            _host.ShowMessage(L10n.Get("扫描失败"), message, InfoBarSeverity.Error);
             _host.NotifyPaneTitle(this);
             return;
         }
@@ -1195,8 +1233,8 @@ internal sealed class PaneView
         State.Session = null;
         if (nativeResult == null)
         {
-            Abort("扫描失败");
-            _host.ShowMessage("扫描失败", "无法读取扫描结果。", InfoBarSeverity.Error);
+            Abort(L10n.Get("扫描失败"));
+            _host.ShowMessage(L10n.Get("扫描失败"), L10n.Get("无法读取扫描结果。"), InfoBarSeverity.Error);
             return;
         }
         MutableScanData result;
@@ -1290,13 +1328,13 @@ internal sealed class PaneView
     public string ComputeStatusAfterScan()
     {
         if (State.Result == null || State.View == null)
-            return string.IsNullOrEmpty(State.LatestStatus) ? "就绪" : State.LatestStatus;
+            return string.IsNullOrEmpty(State.LatestStatus) ? L10n.Get("就绪") : State.LatestStatus;
         ulong totalFiles = State.View.Count > 0 ? State.View.Data.GetNode(0).FileCount : 0;
         ulong totalDirs = State.View.Count > 0 ? State.View.Data.GetNode(0).DirCount + 1 : 0;
         string text =
-            $"{Fmt.Count(totalDirs)} 个文件夹 · {Fmt.Count(totalFiles)} 个文件 · 占用 {Fmt.Human(State.View.TotalDisk)} · 逻辑 {Fmt.Human(State.View.TotalSize)} · 耗时 {State.WallMs / 1000.0:0.00} 秒";
+            L10n.Fmt("{0} 个文件夹 · {1} 个文件 · 占用 {2} · 逻辑 {3} · 耗时 {4} 秒", Fmt.Count(totalDirs), Fmt.Count(totalFiles), Fmt.Human(State.View.TotalDisk), Fmt.Human(State.View.TotalSize), $"{State.WallMs / 1000.0:0.00}");
         if (State.View.IsFiltered)
-            text += $" · 已过滤：{State.Filter.Expression}（匹配文件 {Fmt.Count(State.View.TotalFiles)} 个）";
+            text += L10n.Fmt(" · 已过滤：{0}（匹配文件 {1} 个）", State.Filter.Expression, Fmt.Count(State.View.TotalFiles));
         return text;
     }
 
@@ -1578,7 +1616,7 @@ internal sealed class PaneView
     {
         if (State.View == null || State.View.Count == 0) return;
         if (State.ViewRoot != 0 && State.ViewRoot < State.View.Count)
-            State.StatusRight = $"当前视图：{State.View.Data.GetName(State.ViewRoot)}（占根目录 {Fmt.Percent(State.View.Disk[State.ViewRoot], State.View.Disk[0])}）";
+            State.StatusRight = L10n.Fmt("当前视图：{0}（占根目录 {1}）", State.View.Data.GetName(State.ViewRoot), Fmt.Percent(State.View.Disk[State.ViewRoot], State.View.Disk[0]));
         else
             State.StatusRight = "";
     }
@@ -1697,7 +1735,7 @@ internal sealed class PaneView
         }
         if (_layout.Boxes.Count == 0)
         {
-            DrawCenterMessage(ds, State.Scanning ? "正在扫描…" : "当前视图没有可显示的占用项", w, h, pal);
+            DrawCenterMessage(ds, State.Scanning ? L10n.Get("正在扫描…") : L10n.Get("当前视图没有可显示的占用项"), w, h, pal);
             return;
         }
         EnsureFormats();
@@ -1802,18 +1840,18 @@ internal sealed class PaneView
         string path = view.Data.GetPath(node);
         if (isDir)
         {
-            _tipKind.Text = "文件夹";
-            _tipExtra.Text = $"包含 {Fmt.Count(view.Files[node])} 个文件 · {Fmt.Count(n.DirCount)} 个子文件夹";
+            _tipKind.Text = L10n.Get("文件夹");
+            _tipExtra.Text = L10n.Fmt("包含 {0} 个文件 · {1} 个子文件夹", Fmt.Count(view.Files[node]), Fmt.Count(n.DirCount));
         }
         else
         {
             byte cat = FileCategories.Of(name);
             int dot = name.LastIndexOf('.');
-            string ext = dot >= 0 && dot < name.Length - 1 ? name[(dot + 1)..].ToUpperInvariant() : "无扩展名";
-            _tipKind.Text = $"文件 · {FileCategories.DisplayName(cat)} · {ext}";
+            string ext = dot >= 0 && dot < name.Length - 1 ? name[(dot + 1)..].ToUpperInvariant() : L10n.Get("无扩展名");
+            _tipKind.Text = L10n.Fmt("文件 · {0} · {1}", FileCategories.DisplayName(cat), ext);
             int parent = n.Parent;
             string parentName = parent >= 0 && parent < view.Count ? view.Data.GetName(parent) : string.Empty;
-            _tipExtra.Text = $"位于 {parentName} · 实际分配 {Fmt.Count(view.Disk[node])} 字节";
+            _tipExtra.Text = L10n.Fmt("位于 {0} · 实际分配 {1} 字节", parentName, Fmt.Count(view.Disk[node]));
         }
         _tipName.Text = name;
         _tipPath.Text = path;
@@ -2270,12 +2308,12 @@ internal sealed class PaneView
         int[] opNodes = GetEffectiveSelectedNodes();
         if (opNodes.Length == 0) opNodes = new[] { node };
         bool single = opNodes.Length == 1;
-        AddQuick("\uE8C6", "剪切", single ? "剪切" : $"剪切选中的 {opNodes.Length} 项", () => CutNodes(opNodes));
-        AddQuick("\uE8C8", "复制", single ? "复制" : $"复制选中的 {opNodes.Length} 项", () => CopyNodesToClipboard(opNodes));
+        AddQuick("\uE8C6", L10n.Get("剪切"), single ? L10n.Get("剪切") : L10n.Fmt("剪切选中的 {0} 项", opNodes.Length), () => CutNodes(opNodes));
+        AddQuick("\uE8C8", L10n.Get("复制"), single ? L10n.Get("复制") : L10n.Fmt("复制选中的 {0} 项", opNodes.Length), () => CopyNodesToClipboard(opNodes));
         if (isDir && FileClipboard.HasFiles())
-            AddQuick("\uE77F", "粘贴", "粘贴到此文件夹", () => PasteIntoNode(node));
-        if (single) AddQuick("\uE8AC", "重命名", "重命名", () => RenameNode(node));
-        AddQuick("\uE74D", "删除", single ? "删除到回收站" : $"删除选中的 {opNodes.Length} 项到回收站", () => DeleteNodes(opNodes));
+            AddQuick("\uE77F", L10n.Get("粘贴"), L10n.Get("粘贴到此文件夹"), () => PasteIntoNode(node));
+        if (single) AddQuick("\uE8AC", L10n.Get("重命名"), L10n.Get("重命名"), () => RenameNode(node));
+        AddQuick("\uE74D", L10n.Get("删除"), single ? L10n.Get("删除到回收站") : L10n.Fmt("删除选中的 {0} 项到回收站", opNodes.Length), () => DeleteNodes(opNodes));
         panel.Children.Add(topRow);
         panel.Children.Add(new Border { Style = dividerStyle });
 
@@ -2306,11 +2344,11 @@ internal sealed class PaneView
             btn.Click += (_, _) => { flyout.Hide(); action(); };
             panel.Children.Add(btn);
         }
-        if (isDir && single) AddRow("\uE8A3", "放大查看", () => NavigateTo(node, true));
-        AddRow("\uE838", isDir ? "在资源管理器中打开" : "在资源管理器中显示", () => OpenSelectedInExplorer());
-        AddRow("\uE8C8", "复制路径", () => CopyNodePaths(opNodes));
+        if (isDir && single) AddRow("\uE8A3", L10n.Get("放大查看"), () => NavigateTo(node, true));
+        AddRow("\uE838", isDir ? L10n.Get("在资源管理器中打开") : L10n.Get("在资源管理器中显示"), () => OpenSelectedInExplorer());
+        AddRow("\uE8C8", L10n.Get("复制路径"), () => CopyNodePaths(opNodes));
         panel.Children.Add(new Border { Style = dividerStyle });
-        AddRow("\uE712", "显示更多选项", () => ShowShellContextMenu(shellPath, screenX, screenY));
+        AddRow("\uE712", L10n.Get("显示更多选项"), () => ShowShellContextMenu(shellPath, screenX, screenY));
 
         flyout.Content = panel;
         return flyout;
@@ -2326,11 +2364,11 @@ internal sealed class PaneView
             {
                 bool ok = ShellContextMenu.Show(hwnd, path, screenX, screenY);
                 if (!ok)
-                    _host.ShowMessage("无法打开系统右键菜单", "该项目可能已被移动、删除或无法访问。", InfoBarSeverity.Warning);
+                    _host.ShowMessage(L10n.Get("无法打开系统右键菜单"), L10n.Get("该项目可能已被移动、删除或无法访问。"), InfoBarSeverity.Warning);
             }
             catch (Exception ex)
             {
-                _host.ShowMessage("无法打开系统右键菜单", ex.Message, InfoBarSeverity.Warning);
+                _host.ShowMessage(L10n.Get("无法打开系统右键菜单"), ex.Message, InfoBarSeverity.Warning);
             }
         });
     }
@@ -2348,7 +2386,7 @@ internal sealed class PaneView
         }
         catch (Exception ex)
         {
-            _host.ShowMessage("无法打开资源管理器", ex.Message, InfoBarSeverity.Warning);
+            _host.ShowMessage(L10n.Get("无法打开资源管理器"), ex.Message, InfoBarSeverity.Warning);
         }
     }
 
@@ -2367,7 +2405,7 @@ internal sealed class PaneView
             var dp = new DataPackage();
             dp.SetText(string.Join("\r\n", paths));
             Clipboard.SetContent(dp);
-            State.StatusRight = paths.Count == 1 ? "已复制路径" : $"已复制 {paths.Count} 个路径";
+            State.StatusRight = paths.Count == 1 ? L10n.Get("已复制路径") : L10n.Fmt("已复制 {0} 个路径", paths.Count);
             _host.NotifyPaneStatus(this);
         }
         catch
@@ -2391,12 +2429,12 @@ internal sealed class PaneView
         try
         {
             FileClipboard.SetFiles(paths.ToArray(), move: true);
-            State.StatusRight = paths.Count == 1 ? $"已剪切：{firstName}" : $"已剪切 {paths.Count} 个项目";
+            State.StatusRight = paths.Count == 1 ? L10n.Fmt("已剪切：{0}", firstName) : L10n.Fmt("已剪切 {0} 个项目", paths.Count);
             _host.NotifyPaneStatus(this);
         }
         catch (Exception ex)
         {
-            _host.ShowMessage("无法剪切", ex.Message, InfoBarSeverity.Warning);
+            _host.ShowMessage(L10n.Get("无法剪切"), ex.Message, InfoBarSeverity.Warning);
         }
     }
 
@@ -2415,12 +2453,12 @@ internal sealed class PaneView
         try
         {
             FileClipboard.SetFiles(paths.ToArray(), move: false);
-            State.StatusRight = paths.Count == 1 ? $"已复制：{firstName}" : $"已复制 {paths.Count} 个项目";
+            State.StatusRight = paths.Count == 1 ? L10n.Fmt("已复制：{0}", firstName) : L10n.Fmt("已复制 {0} 个项目", paths.Count);
             _host.NotifyPaneStatus(this);
         }
         catch (Exception ex)
         {
-            _host.ShowMessage("无法复制", ex.Message, InfoBarSeverity.Warning);
+            _host.ShowMessage(L10n.Get("无法复制"), ex.Message, InfoBarSeverity.Warning);
         }
     }
 
@@ -2450,10 +2488,10 @@ internal sealed class PaneView
         if (_disposed) return;
         if (!FileClipboard.TryGetFiles(out string[] sources, out bool move) || sources.Length == 0)
         {
-            _host.ShowMessage("无法粘贴", "剪贴板中没有可粘贴的文件或文件夹。", InfoBarSeverity.Warning);
+            _host.ShowMessage(L10n.Get("无法粘贴"), L10n.Get("剪贴板中没有可粘贴的文件或文件夹。"), InfoBarSeverity.Warning);
             return;
         }
-        State.LatestStatus = "正在粘贴...";
+        State.LatestStatus = L10n.Get("正在粘贴...");
         _host.NotifyPaneStatus(this);
         try
         {
@@ -2463,20 +2501,20 @@ internal sealed class PaneView
                 FileClipboard.Clear();
             if (res.Done == 0 && res.Errors.Count > 0)
             {
-                _host.ShowMessage("粘贴失败", res.Errors[0], InfoBarSeverity.Error);
+                _host.ShowMessage(L10n.Get("粘贴失败"), res.Errors[0], InfoBarSeverity.Error);
                 return;
             }
-            string summary = $"{(move ? "移动" : "复制")}了 {res.Done} 个项目到 {destDir}";
+            string summary = L10n.Fmt("{0}了 {1} 个项目到 {2}", move ? L10n.Get("移动") : L10n.Get("复制"), res.Done, destDir);
             if (res.Errors.Count > 0)
-                summary += $"；{res.Errors.Count} 个失败：{res.Errors[0]}";
+                summary += L10n.Fmt("；{0} 个失败：{1}", res.Errors.Count, res.Errors[0]);
             var changed = new List<string>(res.Destinations);
             if (move) changed.AddRange(sources);
-            RefreshAfterFileOperation("粘贴完成", summary, changed.ToArray(),
+            RefreshAfterFileOperation(L10n.Get("粘贴完成"), summary, changed.ToArray(),
                 res.Errors.Count > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
         }
         catch (Exception ex)
         {
-            _host.ShowMessage("粘贴失败", ex.Message, InfoBarSeverity.Error);
+            _host.ShowMessage(L10n.Get("粘贴失败"), ex.Message, InfoBarSeverity.Error);
         }
     }
 
@@ -2489,7 +2527,7 @@ internal sealed class PaneView
         string parent = Path.GetDirectoryName(path);
         if (string.IsNullOrEmpty(parent)) return;
 
-        var box = new TextBox { Text = oldName, PlaceholderText = "输入新名称" };
+        var box = new TextBox { Text = oldName, PlaceholderText = L10n.Get("输入新名称") };
         var errorText = new TextBlock
         {
             FontSize = 12,
@@ -2504,10 +2542,10 @@ internal sealed class PaneView
         var dialog = new ContentDialog
         {
             XamlRoot = _host.HostRoot.XamlRoot,
-            Title = "重命名",
+            Title = L10n.Get("重命名"),
             Content = panel,
-            PrimaryButtonText = "确定",
-            CloseButtonText = "取消",
+            PrimaryButtonText = L10n.Get("确定"),
+            CloseButtonText = L10n.Get("取消"),
             DefaultButton = ContentDialogButton.Primary,
         };
         int selLen = isDir ? oldName.Length : Path.GetFileNameWithoutExtension(oldName).Length;
@@ -2523,7 +2561,7 @@ internal sealed class PaneView
             if (!FileOperations.IsValidFileName(candidate))
             {
                 args.Cancel = true;
-                errorText.Text = "名称无效：不能为空，且不能包含 \\ / : * ? \" < > | 等字符。";
+                errorText.Text = L10n.Get("名称无效：不能为空，且不能包含 \\ / : * ? \" < > | 等字符。");
                 errorText.Visibility = Visibility.Visible;
                 return;
             }
@@ -2537,7 +2575,7 @@ internal sealed class PaneView
                 (File.Exists(target) || Directory.Exists(target)))
             {
                 args.Cancel = true;
-                errorText.Text = "已存在同名文件或文件夹。";
+                errorText.Text = L10n.Get("已存在同名文件或文件夹。");
                 errorText.Visibility = Visibility.Visible;
                 return;
             }
@@ -2552,12 +2590,12 @@ internal sealed class PaneView
             string finalName = newName;
             await Task.Run(() => FileOperations.Rename(path, finalName));
             if (_disposed) return;
-            RefreshAfterFileOperation("重命名完成", $"已将“{oldName}”重命名为“{newName}”",
+            RefreshAfterFileOperation(L10n.Get("重命名完成"), L10n.Fmt("已将“{0}”重命名为“{1}”", oldName, newName),
                 new[] { path, Path.Combine(parent, finalName) });
         }
         catch (Exception ex)
         {
-            _host.ShowMessage("重命名失败", ex.Message, InfoBarSeverity.Error);
+            _host.ShowMessage(L10n.Get("重命名失败"), ex.Message, InfoBarSeverity.Error);
         }
     }
 
@@ -2574,23 +2612,23 @@ internal sealed class PaneView
         string content;
         if (targets.Count == 1)
         {
-            content = $"确定要将“{targets[0].Name}”移到回收站吗？";
+            content = L10n.Fmt("确定要将“{0}”移到回收站吗？", targets[0].Name);
         }
         else
         {
-            var lines = new List<string> { $"确定要将选中的 {targets.Count} 个项目移到回收站吗？" };
+            var lines = new List<string> { L10n.Fmt("确定要将选中的 {0} 个项目移到回收站吗？", targets.Count) };
             int shown = Math.Min(targets.Count, 5);
             for (int i = 0; i < shown; i++) lines.Add("• " + targets[i].Name);
-            if (targets.Count > shown) lines.Add($"… 等共 {targets.Count} 项");
+            if (targets.Count > shown) lines.Add(L10n.Fmt("… 等共 {0} 项", targets.Count));
             content = string.Join("\n", lines);
         }
         var dialog = new ContentDialog
         {
             XamlRoot = _host.HostRoot.XamlRoot,
-            Title = "删除",
+            Title = L10n.Get("删除"),
             Content = content,
-            PrimaryButtonText = "删除",
-            CloseButtonText = "取消",
+            PrimaryButtonText = L10n.Get("删除"),
+            CloseButtonText = L10n.Get("取消"),
             DefaultButton = ContentDialogButton.Close,
         };
         ContentDialogResult result = await dialog.ShowAsync();
@@ -2620,19 +2658,19 @@ internal sealed class PaneView
             if (_disposed) return;
             if (done == 0)
             {
-                _host.ShowMessage("删除失败", errors.Count > 0 ? errors[0] : "未能删除任何项目", InfoBarSeverity.Error);
+                _host.ShowMessage(L10n.Get("删除失败"), errors.Count > 0 ? errors[0] : L10n.Get("未能删除任何项目"), InfoBarSeverity.Error);
                 return;
             }
             string msg = targets.Count == 1
-                ? $"已将“{targets[0].Name}”移到回收站"
-                : $"已将 {done} 个项目移到回收站";
-            if (errors.Count > 0) msg += $"；{errors.Count} 个失败：{errors[0]}";
-            RefreshAfterFileOperation("已删除", msg, changed.ToArray(),
+                ? L10n.Fmt("已将“{0}”移到回收站", targets[0].Name)
+                : L10n.Fmt("已将 {0} 个项目移到回收站", done);
+            if (errors.Count > 0) msg += L10n.Fmt("；{0} 个失败：{1}", errors.Count, errors[0]);
+            RefreshAfterFileOperation(L10n.Get("已删除"), msg, changed.ToArray(),
                 errors.Count > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
         }
         catch (Exception ex)
         {
-            _host.ShowMessage("删除失败", ex.Message, InfoBarSeverity.Error);
+            _host.ShowMessage(L10n.Get("删除失败"), ex.Message, InfoBarSeverity.Error);
         }
     }
 
