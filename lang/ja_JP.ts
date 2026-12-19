@@ -47,7 +47,7 @@
     <message><source>正在导出 TSV...</source><translation>TSV をエクスポート中...</translation></message>
     <message><source>已导出 TSV：{0}（{1} 字节）</source><translation>TSV をエクスポートしました: {0}（{1} バイト）</translation></message>
     <message><source>导出失败</source><translation>エクスポートに失敗しました</translation></message>
-    <message><source>关于 DiskMap 1.1.1</source><translation>DiskMap 1.1.1 について</translation></message>
+    <message><source>关于 DiskMap 1.1.2</source><translation>DiskMap 1.1.2 について</translation></message>
     <message><source>极速磁盘空间分析工具</source><translation>高速ディスク領域分析ツール</translation></message>
     <message><source>· 扫描核心：Rust 多线程 FindFirstFileExW，稀疏/压缩文件按实际占用统计</source><translation>· スキャンエンジン: Rust マルチスレッド FindFirstFileExW、スパース/圧縮ファイルは実割り当てで集計</translation></message>
     <message><source>· 扫描过程中按已扫描内容实时重排矩形树图（刷新率可在设置中调整，默认 10 fps）</source><translation>· スキャン中にツリーマップをリアルタイム再配置（更新レートは設定で変更可、既定 10 fps）</translation></message>

@@ -47,7 +47,7 @@
     <message><source>正在导出 TSV...</source><translation>TSV wird exportiert...</translation></message>
     <message><source>已导出 TSV：{0}（{1} 字节）</source><translation>TSV exportiert: {0} ({1} Bytes)</translation></message>
     <message><source>导出失败</source><translation>Export fehlgeschlagen</translation></message>
-    <message><source>关于 DiskMap 1.1.1</source><translation>Über DiskMap 1.1.1</translation></message>
+    <message><source>关于 DiskMap 1.1.2</source><translation>Über DiskMap 1.1.2</translation></message>
     <message><source>极速磁盘空间分析工具</source><translation>Schneller Datenträger-Analyzer</translation></message>
     <message><source>· 扫描核心：Rust 多线程 FindFirstFileExW，稀疏/压缩文件按实际占用统计</source><translation>· Scan-Kern: Rust-Multithreading FindFirstFileExW, Sparse-/komprimierte Dateien nach tatsächlicher Belegung</translation></message>
     <message><source>· 扫描过程中按已扫描内容实时重排矩形树图（刷新率可在设置中调整，默认 10 fps）</source><translation>· Treemap wird während des Scans live neu angeordnet (Aktualisierungsrate in Einstellungen einstellbar, Standard 10 fps)</translation></message>

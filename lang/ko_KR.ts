@@ -47,7 +47,7 @@
     <message><source>正在导出 TSV...</source><translation>TSV 내보내는 중...</translation></message>
     <message><source>已导出 TSV：{0}（{1} 字节）</source><translation>TSV 내보냄: {0} ({1} 바이트)</translation></message>
     <message><source>导出失败</source><translation>내보내기 실패</translation></message>
-    <message><source>关于 DiskMap 1.1.1</source><translation>DiskMap 1.1.1 정보</translation></message>
+    <message><source>关于 DiskMap 1.1.2</source><translation>DiskMap 1.1.2 정보</translation></message>
     <message><source>极速磁盘空间分析工具</source><translation>고속 디스크 공간 분석 도구</translation></message>
     <message><source>· 扫描核心：Rust 多线程 FindFirstFileExW，稀疏/压缩文件按实际占用统计</source><translation>· 검사 엔진: Rust 다중 스레드 FindFirstFileExW, 스파스/압축 파일은 실제 할당 기준 집계</translation></message>
     <message><source>· 扫描过程中按已扫描内容实时重排矩形树图（刷新率可在设置中调整，默认 10 fps）</source><translation>· 검사 중 트리맵 실시간 재배치 (새로고침 빈도는 설정에서 조정, 기본 10 fps)</translation></message>
