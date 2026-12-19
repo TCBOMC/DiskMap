@@ -780,7 +780,19 @@ public sealed partial class MainWindow : Window
             LocalizationService.Instance.SetLanguage(code);
             ApplyLocalizationToUI();
             UpdateLanguageMenuChecks();
+            // 底部状态栏是 x:Bind 一次性绑定，运行期切换语言不会自动重算，这里手动刷新一次
+            RefreshBottomStatusBar();
         }
+    }
+
+    /// <summary>手动刷新底部状态栏文本（含“就绪”及右侧提示）。</summary>
+    private void RefreshBottomStatusBar()
+    {
+        ScanState st = _active?.ActivePane?.State;
+        StatusText.Text = st == null || string.IsNullOrEmpty(st.LatestStatus)
+            ? L10n.Get("就绪")
+            : st.LatestStatus;
+        StatusRight.Text = st?.StatusRight ?? string.Empty;
     }
 
     /// <summary>语言切换后刷新所有已构建的界面文本。</summary>
