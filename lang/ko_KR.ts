@@ -14,6 +14,15 @@
     <message><source>就绪</source><translation>준비됨</translation></message>
     <message><source>文件夹</source><translation>폴더</translation></message>
     <message><source>文件</source><translation>파일</translation></message>
+    <message><source>视频</source><translation>비디오</translation></message>
+    <message><source>图片</source><translation>이미지</translation></message>
+    <message><source>音频</source><translation>오디오</translation></message>
+    <message><source>压缩包</source><translation>압축 파일</translation></message>
+    <message><source>代码</source><translation>코드</translation></message>
+    <message><source>文档</source><translation>문서</translation></message>
+    <message><source>程序</source><translation>프로그램</translation></message>
+    <message><source>模型/数据</source><translation>모델 / 데이터</translation></message>
+    <message><source>其他</source><translation>기타</translation></message>
     <message><source>新标签页</source><translation>새 탭</translation></message>
     <message><source>· 扫描中</source><translation>· 검사 중</translation></message>
     <message><source>扫描线程</source><translation>검사 스레드</translation></message>

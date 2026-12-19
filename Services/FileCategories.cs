@@ -40,5 +40,9 @@ public static class FileCategories
         return ExtMap.TryGetValue(ext, out byte cat) ? cat : (byte)8;
     }
 
-    public static string DisplayName(byte cat) => cat < Count ? Names[cat] : Names[8];
+    public static string DisplayName(byte cat)
+    {
+        int index = cat < Count ? cat : 8;
+        return L10n.Get(Names[index]);
+    }
 }

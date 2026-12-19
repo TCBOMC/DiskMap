@@ -14,6 +14,15 @@
     <message><source>就绪</source><translation>就緒</translation></message>
     <message><source>文件夹</source><translation>資料夾</translation></message>
     <message><source>文件</source><translation>檔案</translation></message>
+    <message><source>视频</source><translation>影片</translation></message>
+    <message><source>图片</source><translation>圖片</translation></message>
+    <message><source>音频</source><translation>音訊</translation></message>
+    <message><source>压缩包</source><translation>壓縮檔</translation></message>
+    <message><source>代码</source><translation>程式碼</translation></message>
+    <message><source>文档</source><translation>文件</translation></message>
+    <message><source>程序</source><translation>程式</translation></message>
+    <message><source>模型/数据</source><translation>模型/資料</translation></message>
+    <message><source>其他</source><translation>其他</translation></message>
     <message><source>新标签页</source><translation>新索引標籤</translation></message>
     <message><source>· 扫描中</source><translation>· 掃描中</translation></message>
     <message><source>扫描线程</source><translation>掃描執行緒</translation></message>

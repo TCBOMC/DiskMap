@@ -37,6 +37,18 @@ add('复制', zh_CN='复制', zh_TW='複製', en_US='Copy', de_DE='Kopieren', es
 add('就绪', zh_CN='就绪', zh_TW='就緒', en_US='Ready', de_DE='Bereit', es_ES='Listo', fr_FR='Prêt', ja_JP='準備完了', ko_KR='준비됨', ru_RU='Готово')
 add('文件夹', zh_CN='文件夹', zh_TW='資料夾', en_US='Folder', de_DE='Ordner', es_ES='Carpeta', fr_FR='Dossier', ja_JP='フォルダー', ko_KR='폴더', ru_RU='Папка')
 add('文件', zh_CN='文件', zh_TW='檔案', en_US='File', de_DE='Datei', es_ES='Archivo', fr_FR='Fichier', ja_JP='ファイル', ko_KR='파일', ru_RU='Файл')
+
+# ---------- 文件类型图例 ----------
+add('视频', zh_CN='视频', zh_TW='影片', en_US='Video', de_DE='Video', es_ES='Vídeo', fr_FR='Vidéo', ja_JP='動画', ko_KR='비디오', ru_RU='Видео')
+add('图片', zh_CN='图片', zh_TW='圖片', en_US='Images', de_DE='Bilder', es_ES='Imágenes', fr_FR='Images', ja_JP='画像', ko_KR='이미지', ru_RU='Изображения')
+add('音频', zh_CN='音频', zh_TW='音訊', en_US='Audio', de_DE='Audio', es_ES='Audio', fr_FR='Audio', ja_JP='オーディオ', ko_KR='오디오', ru_RU='Аудио')
+add('压缩包', zh_CN='压缩包', zh_TW='壓縮檔', en_US='Archives', de_DE='Archive', es_ES='Archivos comprimidos', fr_FR='Archives', ja_JP='アーカイブ', ko_KR='압축 파일', ru_RU='Архивы')
+add('代码', zh_CN='代码', zh_TW='程式碼', en_US='Code', de_DE='Code', es_ES='Código', fr_FR='Code', ja_JP='コード', ko_KR='코드', ru_RU='Код')
+add('文档', zh_CN='文档', zh_TW='文件', en_US='Documents', de_DE='Dokumente', es_ES='Documentos', fr_FR='Documents', ja_JP='ドキュメント', ko_KR='문서', ru_RU='Документы')
+add('程序', zh_CN='程序', zh_TW='程式', en_US='Programs', de_DE='Programme', es_ES='Programas', fr_FR='Programmes', ja_JP='プログラム', ko_KR='프로그램', ru_RU='Программы')
+add('模型/数据', zh_CN='模型/数据', zh_TW='模型/資料', en_US='Models / data', de_DE='Modelle / Daten', es_ES='Modelos / datos', fr_FR='Modèles / données', ja_JP='モデル / データ', ko_KR='모델 / 데이터', ru_RU='Модели / данные')
+add('其他', zh_CN='其他', zh_TW='其他', en_US='Other', de_DE='Sonstige', es_ES='Otros', fr_FR='Autre', ja_JP='その他', ko_KR='기타', ru_RU='Другое')
+
 add('新标签页', zh_CN='新标签页', zh_TW='新索引標籤', en_US='New tab', de_DE='Neuer Tab', es_ES='Pestaña nueva', fr_FR='Nouvel onglet', ja_JP='新しいタブ', ko_KR='새 탭', ru_RU='Новая вкладка')
 add('· 扫描中', zh_CN='· 扫描中', zh_TW='· 掃描中', en_US='· Scanning', de_DE='· Wird gescannt', es_ES='· Escaneando', fr_FR='· Analyse en cours', ja_JP='· スキャン中', ko_KR='· 검사 중', ru_RU='· Сканирование')
 

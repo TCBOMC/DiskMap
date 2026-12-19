@@ -14,6 +14,15 @@
     <message><source>就绪</source><translation>準備完了</translation></message>
     <message><source>文件夹</source><translation>フォルダー</translation></message>
     <message><source>文件</source><translation>ファイル</translation></message>
+    <message><source>视频</source><translation>動画</translation></message>
+    <message><source>图片</source><translation>画像</translation></message>
+    <message><source>音频</source><translation>オーディオ</translation></message>
+    <message><source>压缩包</source><translation>アーカイブ</translation></message>
+    <message><source>代码</source><translation>コード</translation></message>
+    <message><source>文档</source><translation>ドキュメント</translation></message>
+    <message><source>程序</source><translation>プログラム</translation></message>
+    <message><source>模型/数据</source><translation>モデル / データ</translation></message>
+    <message><source>其他</source><translation>その他</translation></message>
     <message><source>新标签页</source><translation>新しいタブ</translation></message>
     <message><source>· 扫描中</source><translation>· スキャン中</translation></message>
     <message><source>扫描线程</source><translation>スレッド数</translation></message>

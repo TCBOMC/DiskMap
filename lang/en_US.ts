@@ -14,6 +14,15 @@
     <message><source>就绪</source><translation>Ready</translation></message>
     <message><source>文件夹</source><translation>Folder</translation></message>
     <message><source>文件</source><translation>File</translation></message>
+    <message><source>视频</source><translation>Video</translation></message>
+    <message><source>图片</source><translation>Images</translation></message>
+    <message><source>音频</source><translation>Audio</translation></message>
+    <message><source>压缩包</source><translation>Archives</translation></message>
+    <message><source>代码</source><translation>Code</translation></message>
+    <message><source>文档</source><translation>Documents</translation></message>
+    <message><source>程序</source><translation>Programs</translation></message>
+    <message><source>模型/数据</source><translation>Models / data</translation></message>
+    <message><source>其他</source><translation>Other</translation></message>
     <message><source>新标签页</source><translation>New tab</translation></message>
     <message><source>· 扫描中</source><translation>· Scanning</translation></message>
     <message><source>扫描线程</source><translation>Scan threads</translation></message>

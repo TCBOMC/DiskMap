@@ -14,6 +14,15 @@
     <message><source>就绪</source><translation>Готово</translation></message>
     <message><source>文件夹</source><translation>Папка</translation></message>
     <message><source>文件</source><translation>Файл</translation></message>
+    <message><source>视频</source><translation>Видео</translation></message>
+    <message><source>图片</source><translation>Изображения</translation></message>
+    <message><source>音频</source><translation>Аудио</translation></message>
+    <message><source>压缩包</source><translation>Архивы</translation></message>
+    <message><source>代码</source><translation>Код</translation></message>
+    <message><source>文档</source><translation>Документы</translation></message>
+    <message><source>程序</source><translation>Программы</translation></message>
+    <message><source>模型/数据</source><translation>Модели / данные</translation></message>
+    <message><source>其他</source><translation>Другое</translation></message>
     <message><source>新标签页</source><translation>Новая вкладка</translation></message>
     <message><source>· 扫描中</source><translation>· Сканирование</translation></message>
     <message><source>扫描线程</source><translation>Потоки сканирования</translation></message>

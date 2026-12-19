@@ -44,6 +44,37 @@ internal sealed class ScanState
     public int SelectionAnchor = -1;
     public string LatestStatus = L10n.Get("就绪");
     public string StatusRight = "";
+    // 状态文本保存原文 key 与参数，切换语言时据此重新生成，避免界面残留旧语言的字符串
+    public string StatusKey = "就绪";
+    public object[] StatusArgs;
+    public bool StatusComputed;
+    public string StatusRightKey = "";
+    public object[] StatusRightArgs;
+
+    public void SetStatus(string key, params object[] args)
+    {
+        StatusKey = string.IsNullOrEmpty(key) ? "就绪" : key;
+        StatusArgs = args;
+        StatusComputed = false;
+        LatestStatus = args == null || args.Length == 0 ? L10n.Get(StatusKey) : L10n.Fmt(StatusKey, args);
+    }
+
+    public void SetStatusComputed()
+    {
+        StatusKey = "";
+        StatusArgs = null;
+        StatusComputed = true;
+        LatestStatus = "";
+    }
+
+    public void SetStatusRight(string key, params object[] args)
+    {
+        StatusRightKey = key ?? "";
+        StatusRightArgs = args;
+        StatusRight = string.IsNullOrEmpty(StatusRightKey) ? ""
+            : args == null || args.Length == 0 ? L10n.Get(StatusRightKey) : L10n.Fmt(StatusRightKey, args);
+    }
+
     public string PendingViewRootPath;
     public string PendingSelectPath;
     public FileSystemWatcher Watcher;
@@ -268,7 +299,7 @@ internal sealed class PaneView
             {
                 State.Session.Cancel();
                 CancelButton.IsEnabled = false;
-                State.LatestStatus = L10n.Get("正在取消扫描...");
+                State.SetStatus("正在取消扫描...");
                 _host.NotifyPaneStatus(this);
             }
         };
@@ -718,8 +749,8 @@ internal sealed class PaneView
         ContentCard.BorderThickness = new Thickness(1);
         ContentCard.BorderBrush = MainWindow.ThemeBrushStatic("CardStrokeColorDefaultBrush");
         State.View = null;
-        State.LatestStatus = L10n.Get("就绪");
-        State.StatusRight = "";
+        State.SetStatus("就绪");
+        State.SetStatusRight("");
         _emptyState.Visibility = Visibility.Visible;
         CancelButton.Visibility = Visibility.Collapsed;
         ScanButton.Visibility = Visibility.Visible;
@@ -959,8 +990,8 @@ internal sealed class PaneView
         _pointerInCanvas = false;
         HideHoverTip();
         SetScanningUi(true, root);
-        State.LatestStatus = L10n.Fmt("正在扫描 {0} ...", root);
-        State.StatusRight = "";
+        State.SetStatus("正在扫描 {0} ...", root);
+        State.SetStatusRight("");
         _host.NotifyPaneTitle(this);
         _host.NotifyPaneStatus(this);
         StartPollTimer();
@@ -1039,10 +1070,34 @@ internal sealed class PaneView
         if (_emptySubtitle != null) _emptySubtitle.Text = L10n.Get("Rust 多线程极速扫描 · 矩形树图直观展示空间占用");
         if (_emptyTitle != null) _emptyTitle.Text = L10n.Get("选择一个磁盘或文件夹开始扫描");
 
-        State.LatestStatus = State.Scanning
-            ? State.LatestStatus
-            : ComputeStatusAfterScan();
-        UpdateStatusRightView();
+        RefreshStatusText();
+    }
+
+    /// <summary>按当前语言重新生成左下/右下状态文本。</summary>
+    private void RefreshStatusText()
+    {
+        if (State.StatusComputed)
+        {
+            State.LatestStatus = ComputeStatusAfterScan();
+            if (State.View == null || State.View.Count == 0) State.SetStatusRight("");
+        }
+        else
+        {
+            State.LatestStatus = string.IsNullOrEmpty(State.StatusKey) ? ""
+                : State.StatusArgs == null || State.StatusArgs.Length == 0
+                    ? L10n.Get(State.StatusKey)
+                    : L10n.Fmt(State.StatusKey, State.StatusArgs);
+        }
+
+        if (!string.IsNullOrEmpty(State.StatusRightKey))
+        {
+            State.StatusRight = State.StatusRightArgs == null || State.StatusRightArgs.Length == 0
+                ? L10n.Get(State.StatusRightKey)
+                : L10n.Fmt(State.StatusRightKey, State.StatusRightArgs);
+        }
+        else if (State.View != null && State.View.Count > 0) UpdateStatusRightView();
+        else State.SetStatusRight("");
+
         _host.NotifyPaneStatus(this);
     }
 
@@ -1059,8 +1114,8 @@ internal sealed class PaneView
         if (scanning)
         {
             _emptyState.Visibility = Visibility.Collapsed;
-            State.LatestStatus = L10n.Fmt("正在扫描 {0} ...", root);
-            State.StatusRight = "";
+            State.SetStatus("正在扫描 {0} ...", root);
+            State.SetStatusRight("");
             BackButton.IsEnabled = false;
             UpButton.IsEnabled = false;
             HomeButton.IsEnabled = false;
@@ -1150,7 +1205,7 @@ internal sealed class PaneView
         catch (Exception ex)
         {
             CrashLog.Write("PollTimer_Tick", ex);
-            Abort(L10n.Get("扫描失败"));
+            Abort("扫描失败");
             _host.ShowMessage(L10n.Get("扫描后处理失败"), ex.Message, InfoBarSeverity.Error);
         }
     }
@@ -1172,7 +1227,7 @@ internal sealed class PaneView
         }
         catch
         {
-            Abort(L10n.Get("就绪"));
+            Abort("就绪");
             return;
         }
         if (p.State == DmNative.StateRunning)
@@ -1197,22 +1252,22 @@ internal sealed class PaneView
                     }
                 }
             }
-            State.LatestStatus =
-                L10n.Fmt("正在扫描 {0} · 文件夹 {1} · 文件 {2} · 占用 {3} · {4} 秒", currentRoot, Fmt.Count(p.Dirs), Fmt.Count(p.Files), Fmt.Human(p.Disk), $"{p.ElapsedMs / 1000.0:0.0}");
+            State.SetStatus("正在扫描 {0} · 文件夹 {1} · 文件 {2} · 占用 {3} · {4} 秒",
+                currentRoot, Fmt.Count(p.Dirs), Fmt.Count(p.Files), Fmt.Human(p.Disk), $"{p.ElapsedMs / 1000.0:0.0}");
             _host.NotifyPaneStatus(this);
             return;
         }
 
         if (p.State == DmNative.StateCancelled)
         {
-            Abort(L10n.Get("已取消扫描"));
+            Abort("已取消扫描");
             return;
         }
         if (p.State == DmNative.StateError)
         {
             string message = p.ErrorCode == 1 ? L10n.Fmt("路径无效或不是文件夹：{0}", currentRoot) : L10n.Get("扫描线程启动失败。");
-            Abort(L10n.Get("就绪"));
-            State.LatestStatus = L10n.Get("扫描失败");
+            Abort("就绪");
+            State.SetStatus("扫描失败");
             _host.NotifyPaneStatus(this);
             _host.ShowMessage(L10n.Get("扫描失败"), message, InfoBarSeverity.Error);
             _host.NotifyPaneTitle(this);
@@ -1233,7 +1288,7 @@ internal sealed class PaneView
         State.Session = null;
         if (nativeResult == null)
         {
-            Abort(L10n.Get("扫描失败"));
+            Abort("扫描失败");
             _host.ShowMessage(L10n.Get("扫描失败"), L10n.Get("无法读取扫描结果。"), InfoBarSeverity.Error);
             return;
         }
@@ -1273,6 +1328,7 @@ internal sealed class PaneView
                 SetSingleSelection(mapped, invalidate: false);
         }
         State.NavBack.Clear();
+        State.SetStatusComputed();
         State.LatestStatus = ComputeStatusAfterScan();
         _host.NotifyPaneTitle(this);
         StartWatcher();
@@ -1283,6 +1339,7 @@ internal sealed class PaneView
         _host.SaveLastFilter(State.FilterText);
     }
 
+    /// <param name="status">状态原文的翻译 key（如 "就绪"、"扫描失败"）。</param>
     public void Abort(string status)
     {
         StopWatcher();
@@ -1309,8 +1366,8 @@ internal sealed class PaneView
         State.Filter = FilterSpec.Empty;
         State.WallMs = 0;
         State.Scanning = false;
-        State.LatestStatus = status;
-        State.StatusRight = "";
+        State.SetStatus(status);
+        State.SetStatusRight("");
         State.PendingViewRootPath = null;
         State.PendingSelectPath = null;
         _host.NotifyPaneTitle(this);
@@ -1328,7 +1385,7 @@ internal sealed class PaneView
     public string ComputeStatusAfterScan()
     {
         if (State.Result == null || State.View == null)
-            return string.IsNullOrEmpty(State.LatestStatus) ? L10n.Get("就绪") : State.LatestStatus;
+            return L10n.Get("就绪");
         ulong totalFiles = State.View.Count > 0 ? State.View.Data.GetNode(0).FileCount : 0;
         ulong totalDirs = State.View.Count > 0 ? State.View.Data.GetNode(0).DirCount + 1 : 0;
         string text =
@@ -1498,6 +1555,7 @@ internal sealed class PaneView
 
         State.View.ApplyFilter(State.Filter);
         RestoreViewAndSelection(data, viewRootPath, selPaths);
+        State.SetStatusComputed();
         State.LatestStatus = ComputeStatusAfterScan();
         RebuildLayout();
         UpdateNavButtons();
@@ -1514,6 +1572,7 @@ internal sealed class PaneView
         data.RescanRoot(cluster);
         State.View.ApplyFilter(State.Filter);
         RestoreViewAndSelection(data, viewRootPath, selPaths);
+        State.SetStatusComputed();
         State.LatestStatus = ComputeStatusAfterScan();
         RebuildLayout();
         UpdateNavButtons();
@@ -1616,14 +1675,15 @@ internal sealed class PaneView
     {
         if (State.View == null || State.View.Count == 0) return;
         if (State.ViewRoot != 0 && State.ViewRoot < State.View.Count)
-            State.StatusRight = L10n.Fmt("当前视图：{0}（占根目录 {1}）", State.View.Data.GetName(State.ViewRoot), Fmt.Percent(State.View.Disk[State.ViewRoot], State.View.Disk[0]));
+            State.SetStatusRight("当前视图：{0}（占根目录 {1}）", State.View.Data.GetName(State.ViewRoot), Fmt.Percent(State.View.Disk[State.ViewRoot], State.View.Disk[0]));
         else
-            State.StatusRight = "";
+            State.SetStatusRight("");
     }
 
     private void UpdateStatusAfterScan()
     {
         if (State.Result == null || State.View == null) return;
+        State.SetStatusComputed();
         State.LatestStatus = ComputeStatusAfterScan();
         UpdateStatusRightView();
         _host.NotifyPaneStatus(this);
@@ -2405,7 +2465,8 @@ internal sealed class PaneView
             var dp = new DataPackage();
             dp.SetText(string.Join("\r\n", paths));
             Clipboard.SetContent(dp);
-            State.StatusRight = paths.Count == 1 ? L10n.Get("已复制路径") : L10n.Fmt("已复制 {0} 个路径", paths.Count);
+            if (paths.Count == 1) State.SetStatusRight("已复制路径");
+            else State.SetStatusRight("已复制 {0} 个路径", paths.Count);
             _host.NotifyPaneStatus(this);
         }
         catch
@@ -2429,7 +2490,8 @@ internal sealed class PaneView
         try
         {
             FileClipboard.SetFiles(paths.ToArray(), move: true);
-            State.StatusRight = paths.Count == 1 ? L10n.Fmt("已剪切：{0}", firstName) : L10n.Fmt("已剪切 {0} 个项目", paths.Count);
+            if (paths.Count == 1) State.SetStatusRight("已剪切：{0}", firstName);
+            else State.SetStatusRight("已剪切 {0} 个项目", paths.Count);
             _host.NotifyPaneStatus(this);
         }
         catch (Exception ex)
@@ -2453,7 +2515,8 @@ internal sealed class PaneView
         try
         {
             FileClipboard.SetFiles(paths.ToArray(), move: false);
-            State.StatusRight = paths.Count == 1 ? L10n.Fmt("已复制：{0}", firstName) : L10n.Fmt("已复制 {0} 个项目", paths.Count);
+            if (paths.Count == 1) State.SetStatusRight("已复制：{0}", firstName);
+            else State.SetStatusRight("已复制 {0} 个项目", paths.Count);
             _host.NotifyPaneStatus(this);
         }
         catch (Exception ex)
@@ -2491,7 +2554,7 @@ internal sealed class PaneView
             _host.ShowMessage(L10n.Get("无法粘贴"), L10n.Get("剪贴板中没有可粘贴的文件或文件夹。"), InfoBarSeverity.Warning);
             return;
         }
-        State.LatestStatus = L10n.Get("正在粘贴...");
+        State.SetStatus("正在粘贴...");
         _host.NotifyPaneStatus(this);
         try
         {

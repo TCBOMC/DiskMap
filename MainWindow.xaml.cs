@@ -557,7 +557,7 @@ public sealed partial class MainWindow : Window
             });
             sp.Children.Add(new TextBlock
             {
-                Text = FileCategories.Names[c],
+                Text = FileCategories.DisplayName((byte)c),
                 FontSize = 11,
                 VerticalAlignment = VerticalAlignment.Center,
                 Foreground = fg,
@@ -787,6 +787,7 @@ public sealed partial class MainWindow : Window
     private void ApplyLocalizationToUI()
     {
         Bindings?.Update();
+        UpdateLegend();
         foreach (var ws in _tabs)
         {
             RefreshTabHeader(ws);
@@ -872,10 +873,10 @@ public sealed partial class MainWindow : Window
             if (file == null) return;
             var view = st.View;
             string path = file.Path;
-            st.LatestStatus = L10n.Get("正在导出 TSV...");
+            st.SetStatus("正在导出 TSV...");
             NotifyPaneStatus(pane);
             await Task.Run(() => ReportWriter.WriteTsv(view, path));
-            st.LatestStatus = L10n.Fmt("已导出 TSV：{0}（{1} 字节）", path, $"{new FileInfo(path).Length:N0}");
+            st.SetStatus("已导出 TSV：{0}（{1} 字节）", path, $"{new FileInfo(path).Length:N0}");
             NotifyPaneStatus(pane);
         }
         catch (Exception ex)
