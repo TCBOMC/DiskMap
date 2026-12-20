@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Numerics;
 using System.Threading.Tasks;
 using DiskMap.Models;
 using DiskMap.Services;
@@ -149,6 +150,8 @@ internal sealed class PaneView
     private readonly TreemapLayout _layout = new();
     private float _layoutW;
     private float _layoutH;
+    // 分屏布局过渡期间：面板实际宽高逐帧变化（工具栏实时重排），内容区暂不重算树图布局，只把旧布局按新尺寸缩放绘制
+    private bool _splitScaleHold;
     private int _hoverBoxIndex = -1;
     private Point _hoverPos;
     private bool _pointerInCanvas;
@@ -834,6 +837,22 @@ internal sealed class PaneView
     private void EmptyStateVisibility(bool visible)
     {
         _emptyState.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>分屏布局动画开始：暂停内容区树图重排，保留当前布局用于整块缩放绘制。</summary>
+    public void BeginSplitScaleHold()
+    {
+        _splitScaleHold = true;
+        _resizeTimer.Stop();
+    }
+
+    /// <summary>分屏布局动画结束：取消持有并按最终尺寸重建树图布局。</summary>
+    public void EndSplitScaleHold()
+    {
+        if (!_splitScaleHold) return;
+        _splitScaleHold = false;
+        _resizeTimer.Stop();
+        RebuildLayout();
     }
 
     /// <summary>分屏悬停预览：整个面板（含工具栏）已就位，内容区显示大加号页。</summary>
@@ -1889,6 +1908,7 @@ internal sealed class PaneView
     private void RebuildLayout()
     {
         if (_disposed) return;
+        if (_splitScaleHold) return;
         CancelZoomAnimation();
         if (State.View == null)
         {
@@ -1933,6 +1953,11 @@ internal sealed class PaneView
     {
         LayoutDriveQuickPanel();
         if (State.View == null) return;
+        if (_splitScaleHold)
+        {
+            Canvas.Invalidate();
+            return;
+        }
         _resizeTimer.Stop();
         _resizeTimer.Start();
     }
@@ -1957,6 +1982,21 @@ internal sealed class PaneView
         float h = (float)sender.ActualHeight;
         ds.Clear(pal.CanvasBg);
         if (State.View == null) return;
+        if (_splitScaleHold)
+        {
+            float lw = _layoutW;
+            float lh = _layoutH;
+            var heldBoxes = _layout.Boxes;
+            if (lw < 8f || lh < 8f || w < 8f || h < 8f || heldBoxes.Count == 0) return;
+            EnsureFormats();
+            ds.Transform = Matrix3x2.CreateScale(w / lw, h / lh);
+            for (int i = 0; i < heldBoxes.Count; i++)
+            {
+                DrawBox(ds, heldBoxes[i], pal);
+            }
+            ds.Transform = Matrix3x2.Identity;
+            return;
+        }
         // 画布尺寸与布局尺寸不一致（分屏/缩放过程中）时立即按当前尺寸重建，避免旧尺寸的布局出现空隙或溢出
         if (w >= 8f && h >= 8f && (Math.Abs(w - _layoutW) > 0.5f || Math.Abs(h - _layoutH) > 0.5f))
         {

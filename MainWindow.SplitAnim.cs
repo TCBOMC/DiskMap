@@ -10,17 +10,24 @@ namespace DiskMap;
 
 public sealed partial class MainWindow
 {
-    // 分屏预览布局过渡：布局重排后给叶面板加临时 RenderTransform，从旧矩形逐帧插值到新矩形
+    // 分屏预览布局过渡：面板按真实布局逐帧改变宽高（工具栏实时重排，不拉伸文字与控件），
+    // 内部树图内容区由 PaneView 保持旧布局并按新尺寸整块缩放绘制（缩略图式）
     private sealed class SplitAnimEntry
     {
         public FrameworkElement Visual;
-        public CompositeTransform Transform;
-        public Rect Base;
+        public PaneView Pane;
+        public TranslateTransform Translate;
+        public RectangleGeometry ClipGeo;
+        public RectangleGeometry OrigClip;
         public Rect From;
         public Rect To;
         public double FromOpacity = 1;
         public double ToOpacity = 1;
         public bool Detached;
+        public double OrigWidth;
+        public double OrigHeight;
+        public HorizontalAlignment OrigH;
+        public VerticalAlignment OrigV;
         public Action Completed;
     }
 
@@ -63,7 +70,7 @@ public sealed partial class MainWindow
         double y = a.Y + (b.Y - a.Y) * t;
         double w = a.Width + (b.Width - a.Width) * t;
         double h = a.Height + (b.Height - a.Height) * t;
-        return new Rect(x, y, Math.Max(0, w), Math.Max(0, h));
+        return new Rect(x, y, Math.Max(1, w), Math.Max(1, h));
     }
 
     private static double SplitRectDiff(Rect a, Rect b)
@@ -71,25 +78,28 @@ public sealed partial class MainWindow
         return Math.Abs(a.X - b.X) + Math.Abs(a.Y - b.Y) + Math.Abs(a.Width - b.Width) + Math.Abs(a.Height - b.Height);
     }
 
-    private static CompositeTransform EnsureSplitTransform(FrameworkElement fe)
-    {
-        if (fe.RenderTransform is CompositeTransform ct && fe.RenderTransformOrigin.X == 0 && fe.RenderTransformOrigin.Y == 0) return ct;
-        ct = new CompositeTransform();
-        fe.RenderTransformOrigin = new Point(0, 0);
-        fe.RenderTransform = ct;
-        return ct;
-    }
-
     private void ApplySplitAnimFrame(SplitAnimEntry e, double ease)
     {
-        if (e.Visual == null || e.Transform == null) return;
+        if (e.Visual == null) return;
         Rect cur = SplitLerpRect(e.From, e.To, ease);
-        double sx = e.Base.Width > 0.01 ? cur.Width / e.Base.Width : 1;
-        double sy = e.Base.Height > 0.01 ? cur.Height / e.Base.Height : 1;
-        e.Transform.ScaleX = sx;
-        e.Transform.ScaleY = sy;
-        e.Transform.TranslateX = cur.X - e.Base.X;
-        e.Transform.TranslateY = cur.Y - e.Base.Y;
+        if (e.ClipGeo != null) e.ClipGeo.Rect = new Rect(0, 0, cur.Width, cur.Height);
+        if (e.Detached)
+        {
+            e.Visual.Width = cur.Width;
+            e.Visual.Height = cur.Height;
+            Canvas.SetLeft(e.Visual, cur.X);
+            Canvas.SetTop(e.Visual, cur.Y);
+        }
+        else
+        {
+            e.Visual.Width = cur.Width;
+            e.Visual.Height = cur.Height;
+            if (e.Translate != null)
+            {
+                e.Translate.X = cur.X - e.To.X;
+                e.Translate.Y = cur.Y - e.To.Y;
+            }
+        }
         if (e.FromOpacity != e.ToOpacity) e.Visual.Opacity = e.FromOpacity + (e.ToOpacity - e.FromOpacity) * ease;
     }
 
@@ -103,8 +113,23 @@ public sealed partial class MainWindow
         foreach (var e in entries)
         {
             if (e.Visual == null) continue;
-            e.Transform = EnsureSplitTransform(e.Visual);
-            if (!e.Detached && e.FromOpacity == 1 && e.ToOpacity == 1) e.Visual.Opacity = 1;
+            e.Pane?.BeginSplitScaleHold();
+            e.OrigClip = e.Visual.Clip;
+            e.ClipGeo = new RectangleGeometry { Rect = new Rect(0, 0, e.From.Width, e.From.Height) };
+            e.Visual.Clip = e.ClipGeo;
+            if (!e.Detached)
+            {
+                e.OrigWidth = e.Visual.Width;
+                e.OrigHeight = e.Visual.Height;
+                e.OrigH = e.Visual.HorizontalAlignment;
+                e.OrigV = e.Visual.VerticalAlignment;
+                e.Visual.HorizontalAlignment = HorizontalAlignment.Left;
+                e.Visual.VerticalAlignment = VerticalAlignment.Top;
+                e.Translate = new TranslateTransform();
+                e.Visual.RenderTransformOrigin = new Point(0, 0);
+                e.Visual.RenderTransform = e.Translate;
+                e.Visual.Opacity = 1;
+            }
             _splitAnimEntries.Add(e);
         }
         if (_splitAnimEntries.Count == 0) return;
@@ -131,21 +156,33 @@ public sealed partial class MainWindow
         if (p >= 1) CompleteSplitAnim();
     }
 
+    private void RestoreSplitEntry(SplitAnimEntry e)
+    {
+        if (e.Detached)
+        {
+            e.Completed?.Invoke();
+            return;
+        }
+        if (e.Visual != null)
+        {
+            e.Visual.RenderTransform = null;
+            e.Visual.Clip = e.OrigClip;
+            e.Visual.Width = e.OrigWidth;
+            e.Visual.Height = e.OrigHeight;
+            e.Visual.HorizontalAlignment = e.OrigH;
+            e.Visual.VerticalAlignment = e.OrigV;
+            e.Visual.Opacity = 1;
+        }
+        e.Pane?.EndSplitScaleHold();
+    }
+
     private void CompleteSplitAnim()
     {
         _splitAnimTimer?.Stop();
         if (_splitAnimEntries.Count == 0) return;
         var list = new List<SplitAnimEntry>(_splitAnimEntries);
         _splitAnimEntries.Clear();
-        foreach (var e in list)
-        {
-            if (!e.Detached && e.Visual != null)
-            {
-                e.Visual.RenderTransform = null;
-                e.Visual.Opacity = 1;
-            }
-            e.Completed?.Invoke();
-        }
+        foreach (var e in list) RestoreSplitEntry(e);
     }
 
     private void CancelSplitAnim()
@@ -154,19 +191,7 @@ public sealed partial class MainWindow
         if (_splitAnimEntries.Count == 0) return;
         var list = new List<SplitAnimEntry>(_splitAnimEntries);
         _splitAnimEntries.Clear();
-        foreach (var e in list)
-        {
-            if (e.Detached)
-            {
-                e.Completed?.Invoke();
-                continue;
-            }
-            if (e.Visual != null)
-            {
-                e.Visual.RenderTransform = null;
-                e.Visual.Opacity = 1;
-            }
-        }
+        foreach (var e in list) RestoreSplitEntry(e);
     }
 
     private Rect SplitLayoutRect(FrameworkElement fe)
@@ -220,16 +245,16 @@ public sealed partial class MainWindow
         return snap;
     }
 
-    private IEnumerable<FrameworkElement> EnumerateSplitAnimVisuals()
+    private IEnumerable<(PaneView Pane, FrameworkElement Visual)> EnumerateSplitAnimPanes()
     {
         if (_active != null)
         {
             foreach (var pane in _active.Panes)
             {
-                if (pane?.Root != null) yield return pane.Root;
+                if (pane?.Root != null) yield return (pane, pane.Root);
             }
         }
-        if (_previewActive && _previewPane?.Root != null) yield return _previewPane.Root;
+        if (_previewActive && _previewPane?.Root != null) yield return (_previewPane, _previewPane.Root);
     }
 
     private bool IsInSplitHostTree(DependencyObject fe)
@@ -246,7 +271,7 @@ public sealed partial class MainWindow
     private List<SplitAnimEntry> BuildSplitLayoutEntries(Dictionary<FrameworkElement, Rect> snap, Rect? ghostForNewPreview)
     {
         var list = new List<SplitAnimEntry>();
-        foreach (var fe in EnumerateSplitAnimVisuals())
+        foreach (var (pane, fe) in EnumerateSplitAnimPanes())
         {
             if (!IsInSplitHostTree(fe)) continue;
             Rect to = SplitLayoutRect(fe);
@@ -257,7 +282,7 @@ public sealed partial class MainWindow
             else continue;
             if (from.Width < 1 || from.Height < 1) continue;
             if (SplitRectDiff(from, to) < 0.75) continue;
-            list.Add(new SplitAnimEntry { Visual = fe, Base = to, From = from, To = to });
+            list.Add(new SplitAnimEntry { Visual = fe, Pane = pane, From = from, To = to });
         }
         return list;
     }
@@ -276,18 +301,11 @@ public sealed partial class MainWindow
             pane.Dispose();
             return;
         }
-        double aw = fe.ActualWidth;
-        double ah = fe.ActualHeight;
-        if (aw < 1 || ah < 1)
-        {
-            aw = from.Width;
-            ah = from.Height;
-        }
         if (fe.Parent is Panel p) p.Children.Remove(fe);
         fe.RenderTransform = null;
         fe.Opacity = 1;
-        fe.Width = aw;
-        fe.Height = ah;
+        fe.Width = from.Width;
+        fe.Height = from.Height;
         fe.HorizontalAlignment = HorizontalAlignment.Left;
         fe.VerticalAlignment = VerticalAlignment.Top;
         Canvas.SetLeft(fe, from.X);
@@ -298,7 +316,7 @@ public sealed partial class MainWindow
         list.Add(new SplitAnimEntry
         {
             Visual = fe,
-            Base = new Rect(from.X, from.Y, aw, ah),
+            Pane = pane,
             From = from,
             To = to,
             FromOpacity = 1,
