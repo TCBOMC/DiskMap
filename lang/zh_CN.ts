@@ -62,8 +62,8 @@
     <message><source>输入或选择要扫描的磁盘 / 文件夹路径</source><translation>输入或选择要扫描的磁盘 / 文件夹路径</translation></message>
     <message><source>输入路径自动提示子文件夹，按 Enter 开始扫描</source><translation>输入路径自动提示子文件夹，按 Enter 开始扫描</translation></message>
     <message><source>浏览文件夹</source><translation>浏览文件夹</translation></message>
-    <message><source>过滤: *.mp4;&gt;1GB;|*.tmp</source><translation>过滤: *.mp4;&gt;1GB;|*.tmp</translation></message>
-    <message><source>SpaceSniffer 风格过滤：文件名掩码(* ?)；大小(&gt; &lt; &gt;= &lt;=，如 &gt;100MB)；排除前缀 |；文件夹掩码 \name；多项用 ; 分隔</source><translation>SpaceSniffer 风格过滤：文件名掩码(* ?)；大小(&gt; &lt; &gt;= &lt;=，如 &gt;100MB)；排除前缀 |；文件夹掩码 \name；多项用 ; 分隔</translation></message>
+    <message><source>搜索: kind:video size:&gt;1GB</source><translation>搜索: kind:video size:&gt;1GB</translation></message>
+    <message><source>资源管理器搜索语法：名称或通配符(* ?)；ext: 扩展名；kind: video/picture/music/document/folder 等；size: &gt;1GB、100MB..1GB、large 等；datemodified:/created:/date: today、last week、2026-01-01..2026-12-31；folder:/path:；空格为 AND，支持 OR、NOT、- 与括号、引号</source><translation>资源管理器搜索语法：名称或通配符(* ?)；ext: 扩展名；kind: video/picture/music/document/folder 等；size: &gt;1GB、100MB..1GB、large 等；datemodified:/created:/date: today、last week、2026-01-01..2026-12-31；folder:/path:；空格为 AND，支持 OR、NOT、- 与括号、引号</translation></message>
     <message><source>扫描</source><translation>扫描</translation></message>
     <message><source>开始扫描 (路径框中按 Enter 也可开始)</source><translation>开始扫描 (路径框中按 Enter 也可开始)</translation></message>
     <message><source>关闭当前页面（分屏时关闭此容器）</source><translation>关闭当前页面（分屏时关闭此容器）</translation></message>
@@ -76,6 +76,9 @@
     <message><source>无扩展名</source><translation>无扩展名</translation></message>
     <message><source>文件 · {0} · {1}</source><translation>文件 · {0} · {1}</translation></message>
     <message><source>位于 {0} · 实际分配 {1} 字节</source><translation>位于 {0} · 实际分配 {1} 字节</translation></message>
+    <message><source>修改时间</source><translation>修改时间</translation></message>
+    <message><source>创建时间</source><translation>创建时间</translation></message>
+    <message><source>访问时间</source><translation>访问时间</translation></message>
     <message><source>选择一个磁盘或文件夹开始扫描</source><translation>选择一个磁盘或文件夹开始扫描</translation></message>
     <message><source>Rust 多线程极速扫描 · 矩形树图直观展示空间占用</source><translation>Rust 多线程极速扫描 · 矩形树图直观展示空间占用</translation></message>
     <message><source>{0} · 空闲 {1}</source><translation>{0}  ·  空闲 {1}</translation></message>

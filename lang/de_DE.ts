@@ -62,8 +62,8 @@
     <message><source>输入或选择要扫描的磁盘 / 文件夹路径</source><translation>Laufwerk-/Ordnerpfad zum Scannen eingeben oder auswählen</translation></message>
     <message><source>输入路径自动提示子文件夹，按 Enter 开始扫描</source><translation>Unterordner werden beim Tippen vorgeschlagen; Enter startet den Scan</translation></message>
     <message><source>浏览文件夹</source><translation>Ordner auswählen</translation></message>
-    <message><source>过滤: *.mp4;&gt;1GB;|*.tmp</source><translation>Filter: *.mp4;&gt;1GB;|*.tmp</translation></message>
-    <message><source>SpaceSniffer 风格过滤：文件名掩码(* ?)；大小(&gt; &lt; &gt;= &lt;=，如 &gt;100MB)；排除前缀 |；文件夹掩码 \name；多项用 ; 分隔</source><translation>SpaceSniffer-Filter: Namenswildcards (* ?); Größe (&gt; &lt; &gt;= &lt;=, z. B. &gt;100MB); Ausschluss-Präfix |; Ordner-Maske \name; mehrere mit ; trennen</translation></message>
+    <message><source>搜索: kind:video size:&gt;1GB</source><translation>Suche: kind:video size:&gt;1GB</translation></message>
+    <message><source>资源管理器搜索语法：名称或通配符(* ?)；ext: 扩展名；kind: video/picture/music/document/folder 等；size: &gt;1GB、100MB..1GB、large 等；datemodified:/created:/date: today、last week、2026-01-01..2026-12-31；folder:/path:；空格为 AND，支持 OR、NOT、- 与括号、引号</source><translation>Explorer-Suchsyntax: Name oder Wildcards (* ?); ext: Erweiterung; kind: video/picture/music/document/folder usw.; size: &gt;1GB, 100MB..1GB, large usw.; datemodified:/created:/date: today, last week, 2026-01-01..2026-12-31; folder:/path:; Leerzeichen = AND, unterstützt OR, NOT, - sowie Klammern und Anführungszeichen</translation></message>
     <message><source>扫描</source><translation>Scannen</translation></message>
     <message><source>开始扫描 (路径框中按 Enter 也可开始)</source><translation>Scan starten (Enter im Pfadfeld startet ebenfalls)</translation></message>
     <message><source>关闭当前页面（分屏时关闭此容器）</source><translation>Aktuelle Seite schließen (schließt diesen Bereich bei Teilung)</translation></message>
@@ -76,6 +76,9 @@
     <message><source>无扩展名</source><translation>Keine Erweiterung</translation></message>
     <message><source>文件 · {0} · {1}</source><translation>Datei · {0} · {1}</translation></message>
     <message><source>位于 {0} · 实际分配 {1} 字节</source><translation>In {0} · {1} Bytes belegt</translation></message>
+    <message><source>修改时间</source><translation>Geändert</translation></message>
+    <message><source>创建时间</source><translation>Erstellt</translation></message>
+    <message><source>访问时间</source><translation>Aufgerufen</translation></message>
     <message><source>选择一个磁盘或文件夹开始扫描</source><translation>Laufwerk oder Ordner zum Scannen auswählen</translation></message>
     <message><source>Rust 多线程极速扫描 · 矩形树图直观展示空间占用</source><translation>Schnelles Multithreading-Rust-Scanning · Treemap zeigt Speicherbelegung</translation></message>
     <message><source>{0} · 空闲 {1}</source><translation>{0}  ·  {1} frei</translation></message>

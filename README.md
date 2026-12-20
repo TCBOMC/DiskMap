@@ -7,7 +7,7 @@
 
 - **可视化**：矩形树图展示磁盘/目录占用，方块面积对应文件大小，支持逐层进入目录、返回上级。
 - **扫描**：Rust 原生扫描核心（`core/`，cdylib），支持多线程、增量刷新；扫描中可随时取消。
-- **过滤**：SpaceSniffer 风格过滤表达式，如 `*.mkv;>1gb;|*.tmp;\temp`。
+- **过滤**：与 Windows 资源管理器搜索框一致的语法（AQS），如 `kind:video size:>1GB`、`ext:mp4 datemodified:last week`、`name:report OR ext:pdf`、`size:100MB..1GB`、`name:(index OR timeline)`。支持 `ext:` `kind:` `type:` `size:` `datemodified:` `datecreated:` `date:` `name:` `folder:`/`under:` `System.ItemPathDisplay:`、`AND`/`OR`/`NOT`/`-`、括号与引号；字符串默认按 `$<` 词首匹配（子串用 `~=`/`~~`）；匹配目录时保留整棵子树。
 - **多标签与分屏**：多个标签页各自独立视图，标签可拆分到左右分屏，分屏缝可拖动调整占比。
 - **文件操作**：右键菜单与快捷键支持剪切 / 复制 / 粘贴 / 重命名 / 删除；Ctrl / Shift 多选，粘贴仅对单选文件夹生效。
 - **导出**：设置菜单可导出 TSV；命令行模式支持导出 TSV / JSON / CSV。
@@ -52,7 +52,7 @@ DiskMap.exe [scan] <path> [选项]
 
   -o, --out <file.tsv>     导出精确字节 TSV（pathfile / sizebytes / disksizebytes / isfile）
   -t, --threads <N>        扫描线程数（默认自动）
-  -f, --filter <expr>      SpaceSniffer 风格过滤
+  -f, --filter <expr>      资源管理器搜索语法过滤，如 "kind:video size:>1GB"
       --top <N>            控制台显示最大的 N 项目录/文件（默认 20）
       --json <file>        导出 JSON
       --csv <file>         导出 CSV
@@ -65,7 +65,7 @@ DiskMap.exe [scan] <path> [选项]
 
 ```bash
 DiskMap.exe scan D:\ --out d.tsv --threads 32 --top 30
-DiskMap.exe "D:\Projects" --filter "*.py;>1mb"
+DiskMap.exe "D:\Projects" --filter "ext:py size:>1MB"
 ```
 
 ## 配置

@@ -154,6 +154,22 @@ internal sealed class PaneView
     private bool _pointerInCanvas;
     private int _hoverTipNode = -1;
     private double _hoverTipHeight;
+    // 缩放动画：记录旧布局各节点矩形，导航切换视图时在新旧矩形间插值
+    private const double ZoomAnimMs = 230;
+    private DispatcherTimer _zoomTimer;
+    private readonly Stopwatch _zoomWatch = new();
+    private bool _zoomAnimating;
+    private List<TreemapBox> _zoomOldBoxes = new();
+    private Dictionary<int, Rect> _zoomOldRects = new();
+    private Rect _zoomOldViewport;
+
+    private sealed class ZoomSnapshot
+    {
+        public List<TreemapBox> Boxes;
+        public Dictionary<int, Rect> Rects;
+        public float W;
+        public float H;
+    }
     // 详情显示方式：0=悬停显示（默认），1=点击显示。点击模式下钉住的节点索引
     private int _clickDetailNode = -1;
     private bool ClickDetailMode => _host.DetailMode == 1;
@@ -203,6 +219,9 @@ internal sealed class PaneView
     private readonly TextBlock _tipLogical;
     private readonly TextBlock _tipShare;
     private readonly TextBlock _tipShareRoot;
+    private readonly TextBlock _tipModified;
+    private readonly TextBlock _tipCreated;
+    private readonly TextBlock _tipAccessed;
     private readonly TextBlock _tipExtra;
     private readonly List<TextBlock> _tipSecondaryTexts = new();
     private TextBlock _emptySubtitle;
@@ -324,11 +343,11 @@ internal sealed class PaneView
             Width = FilterBoxMaxWidth,
             MaxWidth = FilterBoxMaxWidth,
             Height = 32,
-            PlaceholderText = L10n.Get("过滤: *.mp4;>1GB;|*.tmp"),
+            PlaceholderText = L10n.Get("搜索: kind:video size:>1GB"),
             VerticalAlignment = VerticalAlignment.Center,
         };
         ToolTipService.SetToolTip(FilterBox,
-            L10n.Get("SpaceSniffer 风格过滤：文件名掩码(* ?)；大小(> < >= <=，如 >100MB)；排除前缀 |；文件夹掩码 \\name；多项用 ; 分隔"));
+            L10n.Get("资源管理器搜索语法：名称或通配符(* ?)；ext: 扩展名；kind: video/picture/music/document/folder 等；size: >1GB、100MB..1GB、large 等；datemodified:/created:/date: today、last week、2026-01-01..2026-12-31；folder:/path:；空格为 AND，支持 OR、NOT、- 与括号、引号"));
         FilterBox.TextChanged += FilterBox_TextChanged;
         FilterBox.KeyDown += FilterBox_KeyDown;
         FilterBox.GotFocus += (_, _) => _host.NotifyTextInputFocused();
@@ -424,7 +443,7 @@ internal sealed class PaneView
         var tipGrid = new Grid { ColumnSpacing = 10, RowSpacing = 6 };
         tipGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         tipGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        for (int i = 0; i < 4; i++) tipGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        for (int i = 0; i < 7; i++) tipGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var sec = MainWindow.ThemeBrushStatic("TextFillColorSecondaryBrush");
         void AddTipRow(int row, string label, out TextBlock value)
         {
@@ -448,6 +467,9 @@ internal sealed class PaneView
         AddTipRow(1, L10n.Get("逻辑大小"), out _tipLogical);
         AddTipRow(2, L10n.Get("占当前视图"), out _tipShare);
         AddTipRow(3, L10n.Get("占扫描根目录"), out _tipShareRoot);
+        AddTipRow(4, L10n.Get("修改时间"), out _tipModified);
+        AddTipRow(5, L10n.Get("创建时间"), out _tipCreated);
+        AddTipRow(6, L10n.Get("访问时间"), out _tipAccessed);
         _tipExtra = new TextBlock { Text = "", FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = sec };
 
         var tipStack = new StackPanel { Spacing = 8 };
@@ -1150,21 +1172,24 @@ internal sealed class PaneView
         PathBox.PlaceholderText = L10n.Get("输入或选择要扫描的磁盘 / 文件夹路径");
         ToolTipService.SetToolTip(PathBox, L10n.Get("输入路径自动提示子文件夹，按 Enter 开始扫描"));
         ToolTipService.SetToolTip(BrowseButton, L10n.Get("浏览文件夹"));
-        FilterBox.PlaceholderText = L10n.Get("过滤: *.mp4;>1GB;|*.tmp");
+        FilterBox.PlaceholderText = L10n.Get("搜索: kind:video size:>1GB");
         ToolTipService.SetToolTip(FilterBox,
-            L10n.Get("SpaceSniffer 风格过滤：文件名掩码(* ?)；大小(> < >= <=，如 >100MB)；排除前缀 |；文件夹掩码 \\name；多项用 ; 分隔"));
+            L10n.Get("资源管理器搜索语法：名称或通配符(* ?)；ext: 扩展名；kind: video/picture/music/document/folder 等；size: >1GB、100MB..1GB、large 等；datemodified:/created:/date: today、last week、2026-01-01..2026-12-31；folder:/path:；空格为 AND，支持 OR、NOT、- 与括号、引号"));
         if (ScanButton.Content is TextBlock scanLbl) scanLbl.Text = L10n.Get("扫描");
         ToolTipService.SetToolTip(ScanButton, L10n.Get("开始扫描 (路径框中按 Enter 也可开始)"));
         ToolTipService.SetToolTip(CloseButton, L10n.Get("关闭当前页面（分屏时关闭此容器）"));
         if (CancelButton.Content is TextBlock cancelLbl) cancelLbl.Text = L10n.Get("取消");
 
         _tipKind.Text = L10n.Get("文件夹");
-        if (_tipSecondaryTexts.Count >= 4)
+        if (_tipSecondaryTexts.Count >= 7)
         {
             _tipSecondaryTexts[0].Text = L10n.Get("占用空间");
             _tipSecondaryTexts[1].Text = L10n.Get("逻辑大小");
             _tipSecondaryTexts[2].Text = L10n.Get("占当前视图");
             _tipSecondaryTexts[3].Text = L10n.Get("占扫描根目录");
+            _tipSecondaryTexts[4].Text = L10n.Get("修改时间");
+            _tipSecondaryTexts[5].Text = L10n.Get("创建时间");
+            _tipSecondaryTexts[6].Text = L10n.Get("访问时间");
         }
         if (_emptySubtitle != null) _emptySubtitle.Text = L10n.Get("Rust 多线程极速扫描 · 矩形树图直观展示空间占用");
         if (_emptyTitle != null) _emptyTitle.Text = L10n.Get("选择一个磁盘或文件夹开始扫描");
@@ -1742,10 +1767,12 @@ internal sealed class PaneView
             State.NavBack.Add(State.ViewRoot);
             State.NavForward.Clear();
         }
+        ZoomSnapshot snap = CaptureZoomSnapshot();
         State.ViewRoot = node;
         ClearSelection();
         HideHoverTip();
         RebuildLayout();
+        StartZoomAnimation(snap);
         UpdateNavButtons();
         UpdateStatusRightView();
         _host.NotifyPaneStatus(this);
@@ -1757,11 +1784,13 @@ internal sealed class PaneView
         int prev = State.NavBack[^1];
         State.NavBack.RemoveAt(State.NavBack.Count - 1);
         if (prev < 0 || prev >= State.View.Count) return;
+        ZoomSnapshot snap = CaptureZoomSnapshot();
         State.NavForward.Add(State.ViewRoot);
         State.ViewRoot = prev;
         ClearSelection();
         HideHoverTip();
         RebuildLayout();
+        StartZoomAnimation(snap);
         UpdateNavButtons();
         UpdateStatusRightView();
         _host.NotifyPaneStatus(this);
@@ -1773,11 +1802,13 @@ internal sealed class PaneView
         int next = State.NavForward[^1];
         State.NavForward.RemoveAt(State.NavForward.Count - 1);
         if (next < 0 || next >= State.View.Count) return;
+        ZoomSnapshot snap = CaptureZoomSnapshot();
         State.NavBack.Add(State.ViewRoot);
         State.ViewRoot = next;
         ClearSelection();
         HideHoverTip();
         RebuildLayout();
+        StartZoomAnimation(snap);
         UpdateNavButtons();
         UpdateStatusRightView();
         _host.NotifyPaneStatus(this);
@@ -1853,6 +1884,7 @@ internal sealed class PaneView
     private void RebuildLayout()
     {
         if (_disposed) return;
+        CancelZoomAnimation();
         if (State.View == null)
         {
             _hoverBoxIndex = -1;
@@ -1936,6 +1968,11 @@ internal sealed class PaneView
         }
         EnsureFormats();
         var boxes = _layout.Boxes;
+        if (_zoomAnimating)
+        {
+            DrawZoomFrame(ds, pal, boxes);
+            return;
+        }
         for (int i = 0; i < boxes.Count; i++)
         {
             DrawBox(ds, boxes[i], pal);
@@ -1964,18 +2001,30 @@ internal sealed class PaneView
 
     private void DrawBox(CanvasDrawingSession ds, in TreemapBox b, TreemapPalette pal)
     {
+        DrawBoxRect(ds, b, new Rect(b.X, b.Y, b.W, b.H), pal, 255, true);
+    }
+
+    private static Color MulAlpha(Color c, byte alpha)
+    {
+        if (alpha == 255) return c;
+        if (alpha == 0) return Color.FromArgb(0, c.R, c.G, c.B);
+        return Color.FromArgb((byte)(c.A * alpha / 255), c.R, c.G, c.B);
+    }
+
+    private void DrawBoxRect(CanvasDrawingSession ds, in TreemapBox b, Rect rect, TreemapPalette pal, byte alpha, bool labels)
+    {
+        if (rect.Width < 0.5 || rect.Height < 0.5 || alpha == 0) return;
         var view = State.View;
-        var rect = new Rect(b.X, b.Y, b.W, b.H);
         if (b.Kind == TreemapLayout.FreeSpaceKind)
         {
-            ds.FillRectangle(rect, pal.FreeSpaceFill);
-            if (b.W >= 2f && b.H >= 2f)
-                ds.DrawRectangle(rect, pal.FreeStroke, 1f);
-            if (b.W >= 90f && b.H >= 22f)
+            ds.FillRectangle(rect, MulAlpha(pal.FreeSpaceFill, alpha));
+            if (rect.Width >= 2f && rect.Height >= 2f)
+                ds.DrawRectangle(rect, MulAlpha(pal.FreeStroke, alpha), 1f);
+            if (labels && rect.Width >= 90f && rect.Height >= 22f)
             {
                 string label = L10n.Get("剩余空间") + "  " + Fmt.Human(_freeBytes);
-                var tr = new Rect(b.X + 6, b.Y, Math.Max(0, b.W - 12), b.H);
-                ds.DrawText(label, tr, pal.FreeLabel, _fmtFolderHeader);
+                var tr = new Rect(rect.X + 6, rect.Y, Math.Max(0, rect.Width - 12), rect.Height);
+                ds.DrawText(label, tr, MulAlpha(pal.FreeLabel, alpha), _fmtFolderHeader);
             }
             return;
         }
@@ -1983,35 +2032,163 @@ internal sealed class PaneView
         {
             var accents = pal.FolderAccents;
             Color accent = accents[b.Depth % accents.Length];
-            ds.FillRectangle(rect, pal.FolderFill);
-            if (b.HasHeader == 1)
+            ds.FillRectangle(rect, MulAlpha(pal.FolderFill, alpha));
+            if (b.HasHeader == 1 && rect.Height >= b.HeaderH)
             {
-                var hr = new Rect(b.X, b.Y, b.W, b.HeaderH);
+                var hr = new Rect(rect.X, rect.Y, rect.Width, b.HeaderH);
                 byte ha = (byte)(pal.Dark ? 0x66 : 0x40);
-                ds.FillRectangle(hr, TreemapPalette.WithAlpha(accent, ha));
-                string name = view.Data.GetName(b.Node);
-                string label = b.W >= 150f ? name + "   " + Fmt.Human(view.Disk[b.Node]) : name;
-                var tr = new Rect(b.X + 6, b.Y, Math.Max(0, b.W - 12), b.HeaderH);
-                ds.DrawText(label, tr, pal.HeaderText, _fmtFolderHeader);
+                ds.FillRectangle(hr, MulAlpha(accent, (byte)(ha * alpha / 255)));
+                if (labels)
+                {
+                    string name = view.Data.GetName(b.Node);
+                    string label = rect.Width >= 150f ? name + "   " + Fmt.Human(view.Disk[b.Node]) : name;
+                    var tr = new Rect(rect.X + 6, rect.Y, Math.Max(0, rect.Width - 12), b.HeaderH);
+                    ds.DrawText(label, tr, MulAlpha(pal.HeaderText, alpha), _fmtFolderHeader);
+                }
             }
-            float thickness = b.W > 80f ? 1.3f : 1f;
+            float thickness = rect.Width > 80f ? 1.3f : 1f;
             byte ba = (byte)(pal.Dark ? 0xB0 : 0x90);
-            ds.DrawRectangle(rect, TreemapPalette.WithAlpha(accent, ba), thickness);
+            ds.DrawRectangle(rect, MulAlpha(accent, (byte)(ba * alpha / 255)), thickness);
         }
         else
         {
             Color fill = pal.CategoryColors[b.Category % pal.CategoryColors.Length];
-            ds.FillRectangle(rect, fill);
-            if (b.W >= 64f && b.H >= 18f)
+            ds.FillRectangle(rect, MulAlpha(fill, alpha));
+            if (labels && rect.Width >= 64f && rect.Height >= 18f)
             {
                 string name = view.Data.GetName(b.Node);
-                var tr = new Rect(b.X + 4, b.Y, b.W - 8, b.H);
-                ds.DrawText(name, tr, pal.FileLabel, _fmtFileLabel);
+                var tr = new Rect(rect.X + 4, rect.Y, rect.Width - 8, rect.Height);
+                ds.DrawText(name, tr, MulAlpha(pal.FileLabel, alpha), _fmtFileLabel);
             }
-            if (b.W >= 3f && b.H >= 3f)
+            if (rect.Width >= 3f && rect.Height >= 3f)
             {
-                ds.DrawRectangle(rect, pal.TileStroke, 1f);
+                ds.DrawRectangle(rect, MulAlpha(pal.TileStroke, alpha), 1f);
             }
+        }
+    }
+
+    private ZoomSnapshot CaptureZoomSnapshot()
+    {
+        var snap = new ZoomSnapshot
+        {
+            Boxes = new List<TreemapBox>(_layout.Boxes.Count),
+            Rects = new Dictionary<int, Rect>(_layout.Boxes.Count),
+            W = _layoutW,
+            H = _layoutH,
+        };
+        for (int i = 0; i < _layout.Boxes.Count; i++)
+        {
+            TreemapBox b = _layout.Boxes[i];
+            snap.Boxes.Add(b);
+            if (b.Node >= 0) snap.Rects[b.Node] = new Rect(b.X, b.Y, b.W, b.H);
+        }
+        return snap;
+    }
+
+    private void StartZoomAnimation(ZoomSnapshot snap)
+    {
+        if (snap == null || snap.Boxes.Count == 0 || _layout.Boxes.Count == 0) return;
+        if (snap.W < 8f || snap.H < 8f || _layoutW < 8f || _layoutH < 8f) return;
+        _zoomOldBoxes = snap.Boxes;
+        _zoomOldRects = snap.Rects;
+        _zoomOldViewport = new Rect(0, 0, snap.W, snap.H);
+        _zoomAnimating = true;
+        _zoomWatch.Restart();
+        if (_zoomTimer == null)
+        {
+            _zoomTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(15) };
+            _zoomTimer.Tick += (_, _) =>
+            {
+                if (!_zoomAnimating)
+                {
+                    _zoomTimer.Stop();
+                    return;
+                }
+                if (_zoomWatch.Elapsed.TotalMilliseconds >= ZoomAnimMs)
+                {
+                    _zoomAnimating = false;
+                    _zoomTimer.Stop();
+                    _zoomOldBoxes.Clear();
+                    _zoomOldRects.Clear();
+                }
+                Canvas.Invalidate();
+            };
+        }
+        _zoomTimer.Start();
+        Canvas.Invalidate();
+    }
+
+    private void CancelZoomAnimation()
+    {
+        if (!_zoomAnimating) return;
+        _zoomAnimating = false;
+        _zoomTimer?.Stop();
+        _zoomOldBoxes.Clear();
+        _zoomOldRects.Clear();
+    }
+
+    private static Rect LerpRect(Rect a, Rect b, double t)
+    {
+        double x = a.X + (b.X - a.X) * t;
+        double y = a.Y + (b.Y - a.Y) * t;
+        double w = a.Width + (b.Width - a.Width) * t;
+        double h = a.Height + (b.Height - a.Height) * t;
+        return new Rect(x, y, Math.Max(0, w), Math.Max(0, h));
+    }
+
+    private Rect ZoomStartRectFor(int node)
+    {
+        var view = State.View;
+        if (_zoomOldRects.TryGetValue(node, out Rect r)) return r;
+        if (view != null && node >= 0 && node < view.Count)
+        {
+            int p = view.Data.GetNode(node).Parent;
+            int guard = 0;
+            while (p >= 0 && guard++ < 256)
+            {
+                if (_zoomOldRects.TryGetValue(p, out Rect pr)) return pr;
+                p = view.Data.GetNode(p).Parent;
+            }
+        }
+        return _zoomOldViewport;
+    }
+
+    private void DrawZoomFrame(CanvasDrawingSession ds, TreemapPalette pal, List<TreemapBox> boxes)
+    {
+        double p = Math.Clamp(_zoomWatch.Elapsed.TotalMilliseconds / ZoomAnimMs, 0, 1);
+        double ease = 1 - Math.Pow(1 - p, 3);
+        var newNodes = new HashSet<int>();
+        for (int i = 0; i < boxes.Count; i++)
+        {
+            int n = boxes[i].Node;
+            if (n >= 0) newNodes.Add(n);
+        }
+        // 消失的旧方块：原地淡出
+        byte fade = (byte)Math.Round(255 * (1 - ease));
+        if (fade > 0)
+        {
+            for (int i = 0; i < _zoomOldBoxes.Count; i++)
+            {
+                TreemapBox ob = _zoomOldBoxes[i];
+                if (ob.Node < 0 || newNodes.Contains(ob.Node)) continue;
+                DrawBoxRect(ds, ob, new Rect(ob.X, ob.Y, ob.W, ob.H), pal, fade, false);
+            }
+        }
+        // 新方块：从旧矩形（或最近祖先的旧矩形）插值到新矩形
+        for (int i = 0; i < boxes.Count; i++)
+        {
+            TreemapBox nb = boxes[i];
+            Rect to = new Rect(nb.X, nb.Y, nb.W, nb.H);
+            if (nb.Node < 0)
+            {
+                DrawBoxRect(ds, nb, to, pal, 255, false);
+                continue;
+            }
+            bool existed = _zoomOldRects.TryGetValue(nb.Node, out Rect from);
+            if (!existed) from = ZoomStartRectFor(nb.Node);
+            Rect cur = LerpRect(from, to, ease);
+            byte alpha = existed ? (byte)255 : (byte)Math.Round(255 * Math.Min(1.0, p / 0.35));
+            DrawBoxRect(ds, nb, cur, pal, alpha, false);
         }
     }
 
@@ -2071,6 +2248,22 @@ internal sealed class PaneView
         _tipShare.Text = Fmt.Percent(view.Disk[node], viewTotal);
         _tipShareRoot.Text = Fmt.Percent(view.Disk[node], rootTotal);
         _tipShareBar.Value = viewTotal > 0 ? Math.Min(100.0, view.Disk[node] * 100.0 / viewTotal) : 0;
+        _tipModified.Text = FormatUnixTime(n.Modified);
+        _tipCreated.Text = FormatUnixTime(n.Created);
+        _tipAccessed.Text = FormatUnixTime(n.Accessed);
+    }
+
+    private static string FormatUnixTime(ulong unixSeconds)
+    {
+        if (unixSeconds == 0 || unixSeconds > 253402300799UL) return "—";
+        try
+        {
+            return DateTimeOffset.FromUnixTimeSeconds((long)unixSeconds).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
+        }
+        catch
+        {
+            return "—";
+        }
     }
 
     private void PlaceHoverTip()
@@ -3009,6 +3202,7 @@ internal sealed class PaneView
             _filterTimer.Stop();
             _resizeTimer.Stop();
             _watchTimer.Stop();
+            CancelZoomAnimation();
             StopPollTimer();
             StopWatcher();
             if (State.Session != null)

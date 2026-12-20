@@ -62,8 +62,8 @@
     <message><source>输入或选择要扫描的磁盘 / 文件夹路径</source><translation>Введите или выберите диск / папку для сканирования</translation></message>
     <message><source>输入路径自动提示子文件夹，按 Enter 开始扫描</source><translation>Подсказывает вложенные папки при вводе; Enter запускает сканирование</translation></message>
     <message><source>浏览文件夹</source><translation>Выбрать папку</translation></message>
-    <message><source>过滤: *.mp4;&gt;1GB;|*.tmp</source><translation>Фильтр: *.mp4;&gt;1GB;|*.tmp</translation></message>
-    <message><source>SpaceSniffer 风格过滤：文件名掩码(* ?)；大小(&gt; &lt; &gt;= &lt;=，如 &gt;100MB)；排除前缀 |；文件夹掩码 \name；多项用 ; 分隔</source><translation>Фильтр в стиле SpaceSniffer: шаблоны имени (* ?); размер (&gt; &lt; &gt;= &lt;=, напр. &gt;100MB); префикс исключения |; шаблон папки \name; несколько через ;</translation></message>
+    <message><source>搜索: kind:video size:&gt;1GB</source><translation>Поиск: kind:video size:&gt;1GB</translation></message>
+    <message><source>资源管理器搜索语法：名称或通配符(* ?)；ext: 扩展名；kind: video/picture/music/document/folder 等；size: &gt;1GB、100MB..1GB、large 等；datemodified:/created:/date: today、last week、2026-01-01..2026-12-31；folder:/path:；空格为 AND，支持 OR、NOT、- 与括号、引号</source><translation>Синтаксис поиска Проводника: имя или маски (* ?); ext: расширение; kind: video/picture/music/document/folder и др.; size: &gt;1GB, 100MB..1GB, large и др.; datemodified:/created:/date: today, last week, 2026-01-01..2026-12-31; folder:/path:; пробел = AND, поддерживаются OR, NOT, - и скобки, кавычки</translation></message>
     <message><source>扫描</source><translation>Сканировать</translation></message>
     <message><source>开始扫描 (路径框中按 Enter 也可开始)</source><translation>Начать сканирование (Enter в поле пути тоже запускает)</translation></message>
     <message><source>关闭当前页面（分屏时关闭此容器）</source><translation>Закрыть текущую страницу (закрывает панель при разделении)</translation></message>
@@ -76,6 +76,9 @@
     <message><source>无扩展名</source><translation>Без расширения</translation></message>
     <message><source>文件 · {0} · {1}</source><translation>Файл · {0} · {1}</translation></message>
     <message><source>位于 {0} · 实际分配 {1} 字节</source><translation>В {0} · выделено {1} байт</translation></message>
+    <message><source>修改时间</source><translation>Изменён</translation></message>
+    <message><source>创建时间</source><translation>Создан</translation></message>
+    <message><source>访问时间</source><translation>Открыт</translation></message>
     <message><source>选择一个磁盘或文件夹开始扫描</source><translation>Выберите диск или папку для сканирования</translation></message>
     <message><source>Rust 多线程极速扫描 · 矩形树图直观展示空间占用</source><translation>Быстрое многопоточное сканирование на Rust · treemap показывает занятое место</translation></message>
     <message><source>{0} · 空闲 {1}</source><translation>{0}  ·  свободно {1}</translation></message>

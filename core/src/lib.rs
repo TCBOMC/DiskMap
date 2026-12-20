@@ -81,11 +81,14 @@ pub struct DmNode {
     pub first_child: i32,
     pub next_sibling: i32,
     pub depth: u16,
-    pub reserved: u16,
+    pub attributes: u16,
     pub size: u64,
     pub disk: u64,
     pub file_count: u64,
     pub dir_count: u64,
+    pub created: u64,
+    pub modified: u64,
+    pub accessed: u64,
 }
 
 #[repr(C)]
@@ -256,6 +259,28 @@ struct Entry {
     is_dir: bool,
     size: u64,
     disk: u64,
+    attributes: u16,
+    created: u64,
+    modified: u64,
+    accessed: u64,
+}
+
+const FILETIME_UNIX_EPOCH_SECS: u64 = 11_644_473_600;
+
+fn filetime_to_unix(ft: u64) -> u64 {
+    (ft / 10_000_000).saturating_sub(FILETIME_UNIX_EPOCH_SECS)
+}
+
+fn find_time_to_unix(t: &[u32; 2]) -> u64 {
+    let raw = (t[0] as u64) | ((t[1] as u64) << 32);
+    filetime_to_unix(raw)
+}
+
+fn system_time_to_unix(t: std::io::Result<std::time::SystemTime>) -> u64 {
+    t.ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 struct DirTotals {
@@ -392,8 +417,21 @@ fn scan_dir(dir: &str, cluster: u64, cancelled: &AtomicBool) -> DirScan {
                     path.push('\\');
                 }
                 path.push_str(&name);
+                let created = find_time_to_unix(&data.creation_time);
+                let modified = find_time_to_unix(&data.last_write_time);
+                let accessed = find_time_to_unix(&data.last_access_time);
+                let attributes = attrs as u16;
                 if attrs & ATTR_DIRECTORY != 0 {
-                    entries.push(Entry { path, is_dir: true, size: 0, disk: 0 });
+                    entries.push(Entry {
+                        path,
+                        is_dir: true,
+                        size: 0,
+                        disk: 0,
+                        attributes,
+                        created,
+                        modified,
+                        accessed,
+                    });
                     totals.dirs += 1;
                 } else {
                     let size = ((data.size_high as u64) << 32) | data.size_low as u64;
@@ -411,7 +449,16 @@ fn scan_dir(dir: &str, cluster: u64, cancelled: &AtomicBool) -> DirScan {
                     } else {
                         (size + cluster - 1) / cluster * cluster
                     };
-                    entries.push(Entry { path, is_dir: false, size, disk });
+                    entries.push(Entry {
+                        path,
+                        is_dir: false,
+                        size,
+                        disk,
+                        attributes,
+                        created,
+                        modified,
+                        accessed,
+                    });
                     totals.files += 1;
                     totals.logical += size;
                     totals.disk += disk;
@@ -540,11 +587,14 @@ fn worker(sh: Arc<ScanShared>, cluster: u64, affinity: Option<usize>) {
                     first_child: -1,
                     next_sibling: -1,
                     depth,
-                    reserved: 0,
+                    attributes: e.attributes,
                     size: e.size,
                     disk: e.disk,
                     file_count: if e.is_dir { 0 } else { 1 },
                     dir_count: 0,
+                    created: e.created,
+                    modified: e.modified,
+                    accessed: e.accessed,
                 });
                 if e.is_dir {
                     children.push(Job { path: e.path, node: id, depth });
@@ -700,11 +750,14 @@ fn build_tree(live: LiveState) -> (ScanOutput, u64, u64, u64, u64) {
             first_child,
             next_sibling,
             depth: depth_of[oi],
-            reserved: 0,
+            attributes: sn.attributes,
             size: total_size[oi],
             disk: total_disk[oi],
             file_count: file_count[oi],
             dir_count: dir_count[oi],
+            created: sn.created,
+            modified: sn.modified,
+            accessed: sn.accessed,
         });
     }
     let total_dirs = nodes.iter().filter(|n| n.flags & FLAG_DIR != 0).count() as u64;
@@ -764,7 +817,7 @@ fn run_scan(handle: Arc<DmHandle>, root: String, n_threads: usize, affinity: Opt
 
 #[no_mangle]
 pub unsafe extern "C" fn dm_version() -> u32 {
-    10003
+    10004
 }
 
 #[no_mangle]
@@ -794,6 +847,15 @@ pub unsafe extern "C" fn dm_scan_start(
     let mut live = LiveState::default();
     if valid {
         let root_bytes = root.as_bytes();
+        let meta = std::fs::metadata(&root);
+        let (root_created, root_modified, root_accessed) = match &meta {
+            Ok(m) => (
+                system_time_to_unix(m.created()),
+                system_time_to_unix(m.modified()),
+                system_time_to_unix(m.accessed()),
+            ),
+            Err(_) => (0, 0, 0),
+        };
         live.push_path(root_bytes);
         live.push_node(DmNode {
             path_offset: 0,
@@ -803,11 +865,14 @@ pub unsafe extern "C" fn dm_scan_start(
             first_child: -1,
             next_sibling: -1,
             depth: 0,
-            reserved: 0,
+            attributes: ATTR_DIRECTORY as u16,
             size: 0,
             disk: 0,
             file_count: 0,
             dir_count: 0,
+            created: root_created,
+            modified: root_modified,
+            accessed: root_accessed,
         });
     }
 

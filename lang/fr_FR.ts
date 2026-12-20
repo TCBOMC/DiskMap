@@ -62,8 +62,8 @@
     <message><source>输入或选择要扫描的磁盘 / 文件夹路径</source><translation>Saisissez ou sélectionnez un lecteur / dossier à analyser</translation></message>
     <message><source>输入路径自动提示子文件夹，按 Enter 开始扫描</source><translation>Suggère les sous-dossiers pendant la saisie ; Entrée lance l’analyse</translation></message>
     <message><source>浏览文件夹</source><translation>Parcourir un dossier</translation></message>
-    <message><source>过滤: *.mp4;&gt;1GB;|*.tmp</source><translation>Filtre : *.mp4;&gt;1GB;|*.tmp</translation></message>
-    <message><source>SpaceSniffer 风格过滤：文件名掩码(* ?)；大小(&gt; &lt; &gt;= &lt;=，如 &gt;100MB)；排除前缀 |；文件夹掩码 \name；多项用 ; 分隔</source><translation>Filtre style SpaceSniffer : jokers de nom (* ?) ; taille (&gt; &lt; &gt;= &lt;=, ex. &gt;100MB) ; préfixe d’exclusion | ; masque de dossier \name ; séparer plusieurs avec ;</translation></message>
+    <message><source>搜索: kind:video size:&gt;1GB</source><translation>Rechercher : kind:video size:&gt;1GB</translation></message>
+    <message><source>资源管理器搜索语法：名称或通配符(* ?)；ext: 扩展名；kind: video/picture/music/document/folder 等；size: &gt;1GB、100MB..1GB、large 等；datemodified:/created:/date: today、last week、2026-01-01..2026-12-31；folder:/path:；空格为 AND，支持 OR、NOT、- 与括号、引号</source><translation>Syntaxe de recherche de l’Explorateur : nom ou jokers (* ?) ; ext: extension ; kind: video/picture/music/document/folder, etc. ; size: &gt;1GB, 100MB..1GB, large, etc. ; datemodified:/created:/date: today, last week, 2026-01-01..2026-12-31 ; folder:/path: ; espace = AND, prend en charge OR, NOT, - ainsi que parenthèses et guillemets</translation></message>
     <message><source>扫描</source><translation>Analyser</translation></message>
     <message><source>开始扫描 (路径框中按 Enter 也可开始)</source><translation>Lancer l’analyse (Entrée dans le chemin lance aussi)</translation></message>
     <message><source>关闭当前页面（分屏时关闭此容器）</source><translation>Fermer la page actuelle (ferme ce volet en mode fractionné)</translation></message>
@@ -76,6 +76,9 @@
     <message><source>无扩展名</source><translation>Sans extension</translation></message>
     <message><source>文件 · {0} · {1}</source><translation>Fichier · {0} · {1}</translation></message>
     <message><source>位于 {0} · 实际分配 {1} 字节</source><translation>Dans {0} · {1} octets alloués</translation></message>
+    <message><source>修改时间</source><translation>Modifié</translation></message>
+    <message><source>创建时间</source><translation>Créé</translation></message>
+    <message><source>访问时间</source><translation>Accédé</translation></message>
     <message><source>选择一个磁盘或文件夹开始扫描</source><translation>Sélectionnez un lecteur ou dossier pour analyser</translation></message>
     <message><source>Rust 多线程极速扫描 · 矩形树图直观展示空间占用</source><translation>Analyse Rust multithread rapide · le treemap visualise l’occupation</translation></message>
     <message><source>{0} · 空闲 {1}</source><translation>{0}  ·  {1} libres</translation></message>

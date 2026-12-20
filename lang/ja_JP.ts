@@ -62,8 +62,8 @@
     <message><source>输入或选择要扫描的磁盘 / 文件夹路径</source><translation>スキャンするドライブ / フォルダーのパスを入力または選択</translation></message>
     <message><source>输入路径自动提示子文件夹，按 Enter 开始扫描</source><translation>入力時にサブフォルダーを候補表示、Enter でスキャン開始</translation></message>
     <message><source>浏览文件夹</source><translation>フォルダーを参照</translation></message>
-    <message><source>过滤: *.mp4;&gt;1GB;|*.tmp</source><translation>フィルター: *.mp4;&gt;1GB;|*.tmp</translation></message>
-    <message><source>SpaceSniffer 风格过滤：文件名掩码(* ?)；大小(&gt; &lt; &gt;= &lt;=，如 &gt;100MB)；排除前缀 |；文件夹掩码 \name；多项用 ; 分隔</source><translation>SpaceSniffer 形式フィルター: 名前のワイルドカード(* ?)、サイズ(&gt; &lt; &gt;= &lt;=、例 &gt;100MB)、除外接頭辞 |、フォルダー マスク \name、複数は ; で区切る</translation></message>
+    <message><source>搜索: kind:video size:&gt;1GB</source><translation>検索: kind:video size:&gt;1GB</translation></message>
+    <message><source>资源管理器搜索语法：名称或通配符(* ?)；ext: 扩展名；kind: video/picture/music/document/folder 等；size: &gt;1GB、100MB..1GB、large 等；datemodified:/created:/date: today、last week、2026-01-01..2026-12-31；folder:/path:；空格为 AND，支持 OR、NOT、- 与括号、引号</source><translation>エクスプローラー検索構文: 名前またはワイルドカード(* ?)、ext: 拡張子、kind: video/picture/music/document/folder など、size: &gt;1GB、100MB..1GB、large など、datemodified:/created:/date: today、last week、2026-01-01..2026-12-31、folder:/path:、空白は AND、OR・NOT・-・括弧・引用符に対応</translation></message>
     <message><source>扫描</source><translation>スキャン</translation></message>
     <message><source>开始扫描 (路径框中按 Enter 也可开始)</source><translation>スキャン開始 (パス欄で Enter でも開始)</translation></message>
     <message><source>关闭当前页面（分屏时关闭此容器）</source><translation>現在のページを閉じる (分割時はこのペインを閉じる)</translation></message>
@@ -76,6 +76,9 @@
     <message><source>无扩展名</source><translation>拡張子なし</translation></message>
     <message><source>文件 · {0} · {1}</source><translation>ファイル · {0} · {1}</translation></message>
     <message><source>位于 {0} · 实际分配 {1} 字节</source><translation>{0} 内 · 実割り当て {1} バイト</translation></message>
+    <message><source>修改时间</source><translation>更新日時</translation></message>
+    <message><source>创建时间</source><translation>作成日時</translation></message>
+    <message><source>访问时间</source><translation>アクセス日時</translation></message>
     <message><source>选择一个磁盘或文件夹开始扫描</source><translation>ドライブまたはフォルダーを選択してスキャン開始</translation></message>
     <message><source>Rust 多线程极速扫描 · 矩形树图直观展示空间占用</source><translation>Rust マルチスレッド高速スキャン · ツリーマップで使用領域を可視化</translation></message>
     <message><source>{0} · 空闲 {1}</source><translation>{0}  ·  空き {1}</translation></message>

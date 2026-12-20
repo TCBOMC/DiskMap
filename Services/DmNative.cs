@@ -13,11 +13,14 @@ public struct DmNode
     public int FirstChild;
     public int NextSibling;
     public ushort Depth;
-    public ushort Reserved;
+    public ushort Attributes;
     public ulong Size;
     public ulong Disk;
     public ulong FileCount;
     public ulong DirCount;
+    public ulong Created;
+    public ulong Modified;
+    public ulong Accessed;
 
     public bool IsDir => (Flags & 1u) != 0;
     public bool IsRoot => (Flags & 2u) != 0;

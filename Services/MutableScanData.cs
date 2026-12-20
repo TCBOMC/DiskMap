@@ -174,7 +174,8 @@ public sealed unsafe class MutableScanData : IScanData, IDisposable
         return p;
     }
 
-    private int AddNode(int parent, string name, string fullPath, bool isDir, ulong size, ulong disk)
+    private int AddNode(int parent, string name, string fullPath, bool isDir, ulong size, ulong disk,
+        ushort attributes = 0, ulong created = 0, ulong modified = 0, ulong accessed = 0)
     {
         if (parent < 0 || parent >= _count) return -1;
         EnsureNodeCapacity(_count + 1);
@@ -189,11 +190,14 @@ public sealed unsafe class MutableScanData : IScanData, IDisposable
             FirstChild = -1,
             NextSibling = _nodes[parent].FirstChild,
             Depth = (ushort)Math.Min((int)_nodes[parent].Depth + 1, ushort.MaxValue),
-            Reserved = 0,
+            Attributes = attributes,
             Size = isDir ? 0 : size,
             Disk = isDir ? 0 : disk,
             FileCount = isDir ? 0ul : 1ul,
             DirCount = 0,
+            Created = created,
+            Modified = modified,
+            Accessed = accessed,
         };
         _nodes[parent].FirstChild = id;
         _count++;
@@ -220,9 +224,14 @@ public sealed unsafe class MutableScanData : IScanData, IDisposable
         return id;
     }
 
-    private void UpdateFile(int index, ulong newSize, ulong newDisk)
+    private void UpdateFile(int index, ulong newSize, ulong newDisk,
+        ushort attributes, ulong created, ulong modified, ulong accessed)
     {
         ref DmNode node = ref _nodes[index];
+        node.Attributes = attributes;
+        node.Created = created;
+        node.Modified = modified;
+        node.Accessed = accessed;
         ulong oldSize = node.Size;
         ulong oldDisk = node.Disk;
         if (oldSize == newSize && oldDisk == newDisk) return;
@@ -290,6 +299,10 @@ public sealed unsafe class MutableScanData : IScanData, IDisposable
             _nodes[cur].Disk = 0;
             _nodes[cur].FileCount = 0;
             _nodes[cur].DirCount = 0;
+            _nodes[cur].Attributes = 0;
+            _nodes[cur].Created = 0;
+            _nodes[cur].Modified = 0;
+            _nodes[cur].Accessed = 0;
         }
     }
 
@@ -312,12 +325,12 @@ public sealed unsafe class MutableScanData : IScanData, IDisposable
                 DirEntry e = entries[i];
                 if (e.IsDir)
                 {
-                    int child = AddNode(pnode, e.Name, e.FullPath, true, 0, 0);
+                    int child = AddNode(pnode, e.Name, e.FullPath, true, 0, 0, e.Attributes, e.Created, e.Modified, e.Accessed);
                     if (child >= 0) stack.Push((child, e.FullPath));
                 }
                 else
                 {
-                    AddNode(pnode, e.Name, e.FullPath, false, e.Size, e.Disk);
+                    AddNode(pnode, e.Name, e.FullPath, false, e.Size, e.Disk, e.Attributes, e.Created, e.Modified, e.Accessed);
                 }
             }
         }
@@ -384,7 +397,8 @@ public sealed unsafe class MutableScanData : IScanData, IDisposable
             RemoveNode(existing);
             if (parent >= 0 && (_nodes[parent].Flags & FlagDeleted) == 0 && _nodes[parent].IsDir)
             {
-                int node = AddNode(parent, name, trimmed, true, 0, 0);
+                IncrementalScanner.TryStatDirectory(trimmed, out ushort attrs, out ulong created, out ulong modified, out ulong accessed);
+                int node = AddNode(parent, name, trimmed, true, 0, 0, attrs, created, modified, accessed);
                 if (node >= 0) ScanChildren(node, trimmed, cluster);
                 return;
             }
@@ -395,7 +409,8 @@ public sealed unsafe class MutableScanData : IScanData, IDisposable
             int pnode = FindNodeByPath(parentPath);
             if (pnode >= 0 && (_nodes[pnode].Flags & FlagDeleted) == 0 && _nodes[pnode].IsDir)
             {
-                int node = AddNode(pnode, GetLeafName(trimmed), trimmed, true, 0, 0);
+                IncrementalScanner.TryStatDirectory(trimmed, out ushort attrs, out ulong created, out ulong modified, out ulong accessed);
+                int node = AddNode(pnode, GetLeafName(trimmed), trimmed, true, 0, 0, attrs, created, modified, accessed);
                 if (node >= 0) ScanChildren(node, trimmed, cluster);
                 return;
             }
@@ -408,7 +423,8 @@ public sealed unsafe class MutableScanData : IScanData, IDisposable
     {
         if (_count == 0) return;
         string trimmed = NormalizePath(fullPath);
-        if (!IncrementalScanner.TryStatFile(trimmed, cluster, out ulong size, out ulong disk))
+        if (!IncrementalScanner.TryStatFile(trimmed, cluster, out ulong size, out ulong disk,
+                out ushort attrs, out ulong created, out ulong modified, out ulong accessed))
         {
             RemoveByPath(trimmed);
             return;
@@ -422,7 +438,7 @@ public sealed unsafe class MutableScanData : IScanData, IDisposable
             }
             else
             {
-                UpdateFile(existing, size, disk);
+                UpdateFile(existing, size, disk, attrs, created, modified, accessed);
                 return;
             }
         }
@@ -436,7 +452,7 @@ public sealed unsafe class MutableScanData : IScanData, IDisposable
             int parent = FindNodeByPath(parentPath);
             if (parent >= 0 && (_nodes[parent].Flags & FlagDeleted) == 0 && _nodes[parent].IsDir)
             {
-                AddNode(parent, GetLeafName(trimmed), trimmed, false, size, disk);
+                AddNode(parent, GetLeafName(trimmed), trimmed, false, size, disk, attrs, created, modified, accessed);
                 return;
             }
         }

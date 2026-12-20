@@ -14,7 +14,7 @@ public sealed class ScanView
     private readonly ChunkedArray<ulong> _disk = new();
     private readonly ChunkedArray<ulong> _files = new();
     private readonly ChunkedArray<byte> _excluded = new();
-    private readonly ChunkedArray<byte> _incDir = new();
+    private readonly ChunkedArray<byte> _whole = new();
     private int _count;
 
     public IScanData Data { get; private set; }
@@ -62,7 +62,7 @@ public sealed class ScanView
         _disk.EnsureCapacity(need);
         _files.EnsureCapacity(need);
         _excluded.EnsureCapacity(need);
-        _incDir.EnsureCapacity(need);
+        _whole.EnsureCapacity(need);
     }
 
     private void FillUnfiltered()
@@ -72,6 +72,7 @@ public sealed class ScanView
         var disk = _disk;
         var files = _files;
         var excl = _excluded;
+        var whole = _whole;
         int count = _count;
         for (int i = 0; i < count; i++)
         {
@@ -81,6 +82,7 @@ public sealed class ScanView
             disk[i] = n.Disk;
             files[i] = n.FileCount;
             excl[i] = deleted ? (byte)1 : (byte)0;
+            whole[i] = 0;
         }
     }
 
@@ -105,17 +107,15 @@ public sealed class ScanView
         var disk = _disk;
         var files = _files;
         var excl = _excluded;
-        bool needInc = spec.IncludeDirs.Count > 0;
-        var incDir = _incDir;
+        var whole = _whole;
         int count = _count;
 
-        // Root is never excluded.
+        // Root is always a container, never matched as a whole subtree.
         excl[0] = 0;
+        whole[0] = 0;
         size[0] = 0;
         disk[0] = 0;
         files[0] = 0;
-        if (needInc)
-            incDir[0] = (byte)(spec.DirMatchesInclude(data.GetName(0)) ? 1 : 0);
 
         for (int i = 1; i < count; i++)
         {
@@ -126,42 +126,38 @@ public sealed class ScanView
                 disk[i] = 0;
                 files[i] = 0;
                 excl[i] = 1;
-                if (needInc) incDir[i] = 1;
+                whole[i] = 0;
                 continue;
             }
             int parent = n.Parent;
-            bool parentExcl = excl[parent] != 0;
+            if (excl[parent] != 0)
+            {
+                size[i] = 0;
+                disk[i] = 0;
+                files[i] = 0;
+                excl[i] = 1;
+                whole[i] = 0;
+                continue;
+            }
+            bool parentWhole = whole[parent] != 0;
             if (n.IsDir)
             {
                 size[i] = 0;
                 disk[i] = 0;
                 files[i] = 0;
-                if (parentExcl)
-                {
-                    excl[i] = 1;
-                    if (needInc) incDir[i] = 1;
-                    continue;
-                }
-                string name = data.GetName(i);
-                excl[i] = (byte)(spec.DirExcluded(name) ? 1 : 0);
-                if (needInc)
-                    incDir[i] = (byte)((incDir[parent] != 0 || spec.DirMatchesInclude(name)) ? 1 : 0);
+                // 目录自身匹配（如 kind:folder、name:、日期）时整棵子树作为该文件夹结果保留；
+                // 否则仅作为匹配后代的容器。
+                bool self = parentWhole || (spec.Matches(data, i) && spec.MatchesPositive(data, i));
+                whole[i] = (byte)(self ? 1 : 0);
+                excl[i] = 0;
             }
             else
             {
-                if (parentExcl)
-                {
-                    excl[i] = 1;
-                    size[i] = 0;
-                    disk[i] = 0;
-                    files[i] = 0;
-                    continue;
-                }
-                excl[i] = 0;
-                bool ok = spec.FileMatches(data.GetName(i), n.Size);
-                if (ok && needInc && incDir[parent] == 0) ok = false;
+                bool ok = parentWhole || spec.Matches(data, i);
                 if (ok)
                 {
+                    excl[i] = 0;
+                    whole[i] = (byte)(parentWhole ? 1 : 0);
                     size[i] = n.Size;
                     disk[i] = n.Disk;
                     files[i] = 1;
@@ -169,6 +165,7 @@ public sealed class ScanView
                 else
                 {
                     excl[i] = 1;
+                    whole[i] = 0;
                     size[i] = 0;
                     disk[i] = 0;
                     files[i] = 0;
@@ -205,16 +202,15 @@ public sealed class ScanView
         var disk = _disk;
         var files = _files;
         var excl = _excluded;
+        var whole = _whole;
         var spec = Filter;
-        bool needInc = !spec.IsEmpty && spec.IncludeDirs.Count > 0;
-        var incDir = _incDir;
-
         if (spec.IsEmpty)
         {
             for (int i = old; i < newCount; i++)
             {
                 ref readonly DmNode n = ref data.GetNode(i);
                 excl[i] = 0;
+                whole[i] = 0;
                 if (n.IsDir)
                 {
                     size[i] = 0;
@@ -249,46 +245,42 @@ public sealed class ScanView
                 disk[0] = 0;
                 files[0] = 0;
                 excl[0] = 0;
-                if (needInc) incDir[0] = (byte)(spec.DirMatchesInclude(data.GetName(0)) ? 1 : 0);
+                whole[0] = 0;
                 continue;
             }
             int parent = n.Parent;
-            bool parentExcl = excl[parent] != 0;
+            if (excl[parent] != 0)
+            {
+                excl[i] = 1;
+                whole[i] = 0;
+                size[i] = 0;
+                disk[i] = 0;
+                files[i] = 0;
+                continue;
+            }
+            bool parentWhole = whole[parent] != 0;
             if (n.IsDir)
             {
                 size[i] = 0;
                 disk[i] = 0;
                 files[i] = 0;
-                if (parentExcl)
-                {
-                    excl[i] = 1;
-                    if (needInc) incDir[i] = 1;
-                }
-                else
-                {
-                    string name = data.GetName(i);
-                    excl[i] = (byte)(spec.DirExcluded(name) ? 1 : 0);
-                    if (needInc)
-                        incDir[i] = (byte)((incDir[parent] != 0 || spec.DirMatchesInclude(name)) ? 1 : 0);
-                }
+                bool self = parentWhole || (spec.Matches(data, i) && spec.MatchesPositive(data, i));
+                whole[i] = (byte)(self ? 1 : 0);
+                excl[i] = 0;
                 continue;
             }
-            bool ok = !parentExcl;
-            if (ok)
-            {
-                string name = data.GetName(i);
-                ok = spec.FileMatches(name, n.Size);
-                if (ok && needInc && incDir[parent] == 0) ok = false;
-            }
+            bool ok = parentWhole || spec.Matches(data, i);
             if (!ok)
             {
                 excl[i] = 1;
+                whole[i] = 0;
                 size[i] = 0;
                 disk[i] = 0;
                 files[i] = 0;
                 continue;
             }
             excl[i] = 0;
+            whole[i] = (byte)(parentWhole ? 1 : 0);
             ulong ns2 = n.Size;
             ulong nd2 = n.Disk;
             size[i] = ns2;

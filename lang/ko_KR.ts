@@ -62,8 +62,8 @@
     <message><source>输入或选择要扫描的磁盘 / 文件夹路径</source><translation>검사할 드라이브 / 폴더 경로를 입력하거나 선택</translation></message>
     <message><source>输入路径自动提示子文件夹，按 Enter 开始扫描</source><translation>입력 시 하위 폴더 제안, Enter로 검사 시작</translation></message>
     <message><source>浏览文件夹</source><translation>폴더 찾아보기</translation></message>
-    <message><source>过滤: *.mp4;&gt;1GB;|*.tmp</source><translation>필터: *.mp4;&gt;1GB;|*.tmp</translation></message>
-    <message><source>SpaceSniffer 风格过滤：文件名掩码(* ?)；大小(&gt; &lt; &gt;= &lt;=，如 &gt;100MB)；排除前缀 |；文件夹掩码 \name；多项用 ; 分隔</source><translation>SpaceSniffer 스타일 필터: 이름 와일드카드(* ?), 크기(&gt; &lt; &gt;= &lt;=, 예: &gt;100MB), 제외 접두사 |, 폴더 마스크 \name, 여러 항목은 ;로 구분</translation></message>
+    <message><source>搜索: kind:video size:&gt;1GB</source><translation>검색: kind:video size:&gt;1GB</translation></message>
+    <message><source>资源管理器搜索语法：名称或通配符(* ?)；ext: 扩展名；kind: video/picture/music/document/folder 等；size: &gt;1GB、100MB..1GB、large 等；datemodified:/created:/date: today、last week、2026-01-01..2026-12-31；folder:/path:；空格为 AND，支持 OR、NOT、- 与括号、引号</source><translation>탐색기 검색 구문: 이름 또는 와일드카드(* ?), ext: 확장명, kind: video/picture/music/document/folder 등, size: &gt;1GB, 100MB..1GB, large 등, datemodified:/created:/date: today, last week, 2026-01-01..2026-12-31, folder:/path:, 공백은 AND, OR·NOT·-·괄호·따옴표 지원</translation></message>
     <message><source>扫描</source><translation>검사</translation></message>
     <message><source>开始扫描 (路径框中按 Enter 也可开始)</source><translation>검사 시작 (경로 입력란에서 Enter로도 시작)</translation></message>
     <message><source>关闭当前页面（分屏时关闭此容器）</source><translation>현재 페이지 닫기 (분할 시 이 창 닫기)</translation></message>
@@ -76,6 +76,9 @@
     <message><source>无扩展名</source><translation>확장자 없음</translation></message>
     <message><source>文件 · {0} · {1}</source><translation>파일 · {0} · {1}</translation></message>
     <message><source>位于 {0} · 实际分配 {1} 字节</source><translation>{0}에 위치 · 실제 할당 {1}바이트</translation></message>
+    <message><source>修改时间</source><translation>수정한 날짜</translation></message>
+    <message><source>创建时间</source><translation>만든 날짜</translation></message>
+    <message><source>访问时间</source><translation>액세스한 날짜</translation></message>
     <message><source>选择一个磁盘或文件夹开始扫描</source><translation>드라이브 또는 폴더를 선택해 검사 시작</translation></message>
     <message><source>Rust 多线程极速扫描 · 矩形树图直观展示空间占用</source><translation>Rust 다중 스레드 고속 검사 · 트리맵으로 공간 사용량 시각화</translation></message>
     <message><source>{0} · 空闲 {1}</source><translation>{0}  ·  여유 {1}</translation></message>

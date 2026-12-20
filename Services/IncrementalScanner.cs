@@ -11,6 +11,10 @@ internal struct DirEntry
     public bool IsDir;
     public ulong Size;
     public ulong Disk;
+    public ushort Attributes;
+    public ulong Created;
+    public ulong Modified;
+    public ulong Accessed;
 }
 
 /// <summary>
@@ -104,6 +108,15 @@ internal static unsafe class IncrementalScanner
         return dir + "\\" + name;
     }
 
+    private const ulong FileTimeEpochDiff = 11644473600UL;
+
+    private static ulong FileTimeToUnix(FILETIME ft)
+    {
+        ulong raw = ((ulong)ft.High << 32) | ft.Low;
+        ulong secs = raw / 10000000UL;
+        return secs > FileTimeEpochDiff ? secs - FileTimeEpochDiff : 0UL;
+    }
+
     /// <summary>枚举单个目录的直接子项（不递归）。</summary>
     public static List<DirEntry> EnumerateDirectory(string dir, ulong cluster)
     {
@@ -123,15 +136,27 @@ internal static unsafe class IncrementalScanner
                 if (name.Length == 0 || name == "." || name == "..") continue;
                 if ((attrs & ATTR_REPARSE) != 0) continue;
                 string full = Combine(dir, name);
+                ushort attr16 = (ushort)attrs;
+                ulong created = FileTimeToUnix(data.CreationTime);
+                ulong modified = FileTimeToUnix(data.LastWriteTime);
+                ulong accessed = FileTimeToUnix(data.LastAccessTime);
                 if ((attrs & ATTR_DIRECTORY) != 0)
                 {
-                    list.Add(new DirEntry { Name = name, FullPath = full, IsDir = true });
+                    list.Add(new DirEntry
+                    {
+                        Name = name, FullPath = full, IsDir = true,
+                        Attributes = attr16, Created = created, Modified = modified, Accessed = accessed,
+                    });
                 }
                 else
                 {
                     ulong size = ((ulong)data.SizeHigh << 32) | data.SizeLow;
                     ulong disk = ComputeDisk(full, attrs, size, cluster);
-                    list.Add(new DirEntry { Name = name, FullPath = full, IsDir = false, Size = size, Disk = disk });
+                    list.Add(new DirEntry
+                    {
+                        Name = name, FullPath = full, IsDir = false, Size = size, Disk = disk,
+                        Attributes = attr16, Created = created, Modified = modified, Accessed = accessed,
+                    });
                 }
             } while (FindNextFileW(h, &data));
         }
@@ -143,10 +168,15 @@ internal static unsafe class IncrementalScanner
     }
 
     /// <summary>读取单个文件的逻辑大小与实际占用；文件不存在、是目录或 reparse point 时返回 false。</summary>
-    public static bool TryStatFile(string fullPath, ulong cluster, out ulong size, out ulong disk)
+    public static bool TryStatFile(string fullPath, ulong cluster, out ulong size, out ulong disk,
+        out ushort attributes, out ulong created, out ulong modified, out ulong accessed)
     {
         size = 0;
         disk = 0;
+        attributes = 0;
+        created = 0;
+        modified = 0;
+        accessed = 0;
         string target = fullPath.Length >= 248 ? Prefixed(fullPath) : fullPath;
         WIN32_FIND_DATAW data = default;
         IntPtr h = FindFirstFileExW(target, FIND_EX_INFO_BASIC, &data, 0, IntPtr.Zero, FIND_FIRST_EX_LARGE_FETCH);
@@ -157,6 +187,37 @@ internal static unsafe class IncrementalScanner
             if ((attrs & ATTR_DIRECTORY) != 0 || (attrs & ATTR_REPARSE) != 0) return false;
             size = ((ulong)data.SizeHigh << 32) | data.SizeLow;
             disk = ComputeDisk(fullPath, attrs, size, cluster);
+            attributes = (ushort)attrs;
+            created = FileTimeToUnix(data.CreationTime);
+            modified = FileTimeToUnix(data.LastWriteTime);
+            accessed = FileTimeToUnix(data.LastAccessTime);
+            return true;
+        }
+        finally
+        {
+            FindClose(h);
+        }
+    }
+
+    /// <summary>读取单个目录的属性与时间戳；不存在、不是目录或 reparse point 时返回 false。</summary>
+    public static bool TryStatDirectory(string fullPath, out ushort attributes, out ulong created, out ulong modified, out ulong accessed)
+    {
+        attributes = 0;
+        created = 0;
+        modified = 0;
+        accessed = 0;
+        string target = fullPath.Length >= 248 ? Prefixed(fullPath) : fullPath;
+        WIN32_FIND_DATAW data = default;
+        IntPtr h = FindFirstFileExW(target, FIND_EX_INFO_BASIC, &data, 0, IntPtr.Zero, FIND_FIRST_EX_LARGE_FETCH);
+        if (h == new IntPtr(-1)) return false;
+        try
+        {
+            uint attrs = data.Attributes;
+            if ((attrs & ATTR_DIRECTORY) == 0 || (attrs & ATTR_REPARSE) != 0) return false;
+            attributes = (ushort)attrs;
+            created = FileTimeToUnix(data.CreationTime);
+            modified = FileTimeToUnix(data.LastWriteTime);
+            accessed = FileTimeToUnix(data.LastAccessTime);
             return true;
         }
         finally

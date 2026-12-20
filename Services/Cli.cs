@@ -192,7 +192,7 @@ public static class Cli
         w.WriteLine("选项:");
         w.WriteLine("  -o, --out <file.tsv>     导出精确字节 TSV（pathfile / sizebytes / disksizebytes / isfile）");
         w.WriteLine("  -t, --threads <N>        扫描线程数（默认自动）");
-        w.WriteLine("  -f, --filter <expr>      SpaceSniffer 风格过滤: *.mkv;>1gb;|*.tmp;\\temp");
+        w.WriteLine("  -f, --filter <expr>      资源管理器搜索语法过滤，如 \"kind:video size:>1GB\"");
         w.WriteLine("      --top <N>            控制台显示最大的 N 项目录/文件（默认 20）");
         w.WriteLine("      --json <file>        导出 JSON");
         w.WriteLine("      --csv <file>         导出 CSV");
@@ -202,7 +202,7 @@ public static class Cli
         w.WriteLine();
         w.WriteLine("示例:");
         w.WriteLine("  DiskMap.exe scan D:\\ --out d.tsv --threads 32 --top 30");
-        w.WriteLine("  DiskMap.exe \"D:\\Projects\" --filter \"*.py;>1mb\"");
+        w.WriteLine("  DiskMap.exe \"D:\\Projects\" --filter \"ext:py size:>1MB\"");
         w.WriteLine("  DiskMap.exe gui D:\\");
     }
 
