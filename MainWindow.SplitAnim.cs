@@ -52,6 +52,15 @@ public sealed partial class MainWindow
     private readonly List<(FrameworkElement Element, int Z)> _splitZOrderSaved = new();
     private SplitAnimEntry _ghostMorphEntry;
     private Rect? _ghostCurWinRect;
+    private const double GhostVisMs = 180;
+    private const double GhostScaleMin = 0.84;
+    private DispatcherTimer _ghostVisTimer;
+    private readonly Stopwatch _ghostVisWatch = new();
+    private double _ghostVisFrom = 1;
+    private double _ghostVisTo = 1;
+    private double _ghostVisT = 1;
+    private double _ghostBaseOpacity = 1;
+    private bool _ghostAppearPending;
 
     private Rect CurrentGhostWindowRect(Rect fallbackHost)
     {
@@ -77,12 +86,84 @@ public sealed partial class MainWindow
         }
     }
 
+    // 跟随鼠标的框出现/消失：渐显放大 / 渐隐缩小（最小保留 GhostScaleMin，不从零缩放）
+    private void ApplyGhostLook()
+    {
+        if (SplitGhost.RenderTransform is not ScaleTransform st)
+        {
+            st = new ScaleTransform { ScaleX = 1, ScaleY = 1 };
+            SplitGhost.RenderTransformOrigin = new Point(0.5, 0.5);
+            SplitGhost.RenderTransform = st;
+        }
+        double s = GhostScaleMin + (1 - GhostScaleMin) * _ghostVisT;
+        st.ScaleX = s;
+        st.ScaleY = s;
+        SplitGhost.Opacity = _ghostBaseOpacity * _ghostVisT;
+    }
+
+    private void BeginGhostAppear()
+    {
+        _ghostAppearPending = true;
+        _ghostBaseOpacity = 1;
+        _ghostVisT = 0;
+        _ghostVisFrom = 0;
+        _ghostVisTo = 1;
+        _ghostVisTimer?.Stop();
+        ApplyGhostLook();
+    }
+
+    private void StartGhostVis(bool appear)
+    {
+        double target = appear ? 1 : 0;
+        double from = _ghostVisT;
+        _ghostVisFrom = from;
+        _ghostVisTo = target;
+        if (Math.Abs(from - target) < 0.001)
+        {
+            _ghostVisT = target;
+            ApplyGhostLook();
+            return;
+        }
+        _ghostVisWatch.Restart();
+        if (_ghostVisTimer == null)
+        {
+            _ghostVisTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(15) };
+            _ghostVisTimer.Tick += (_, _) => GhostVisTick();
+        }
+        _ghostVisTimer.Start();
+    }
+
+    private void GhostVisTick()
+    {
+        double p = Math.Clamp(_ghostVisWatch.Elapsed.TotalMilliseconds / GhostVisMs, 0, 1);
+        bool appearing = _ghostVisTo > 0.5;
+        double k = appearing ? SplitEaseIn(p) : SplitEaseOut(p);
+        _ghostVisT = Math.Clamp(_ghostVisFrom + (_ghostVisTo - _ghostVisFrom) * k, 0, 1);
+        ApplyGhostLook();
+        if (p < 1) return;
+        _ghostVisTimer?.Stop();
+        _ghostVisT = _ghostVisTo;
+        ApplyGhostLook();
+        if (appearing) return;
+        SplitGhostPopup.IsOpen = false;
+        _ghostVisT = 1;
+        _ghostVisFrom = 1;
+        _ghostVisTo = 1;
+        _ghostBaseOpacity = 1;
+        ApplyGhostLook();
+    }
+
     private void ResetGhostVisual()
     {
+        _ghostVisTimer?.Stop();
         SplitGhost.Width = SplitGhostWidth;
         SplitGhost.Height = SplitGhostHeight;
         SplitGhost.CornerRadius = new CornerRadius(10);
-        SplitGhost.Opacity = 1;
+        _ghostBaseOpacity = 1;
+        _ghostVisFrom = 1;
+        _ghostVisTo = 1;
+        _ghostVisT = 1;
+        ApplyGhostLook();
         SplitGhostPopup.IsOpen = false;
     }
 
@@ -98,6 +179,11 @@ public sealed partial class MainWindow
 
     private SplitAnimEntry CreateGhostMorphEntry(Rect fromWin, Rect toWin, bool entering)
     {
+        if (_ghostAppearPending)
+        {
+            _ghostAppearPending = false;
+            StartGhostVis(true);
+        }
         var e = new SplitAnimEntry { Ghost = true, GhostMode = entering ? 0 : 1, From = fromWin, To = toWin };
         _ghostMorphEntry = e;
         return e;
@@ -188,13 +274,14 @@ public sealed partial class MainWindow
             if (e.GhostMode == 0)
             {
                 SplitGhost.CornerRadius = new CornerRadius(10 - 2 * ease);
-                SplitGhost.Opacity = ease < 0.72 ? 1 : Math.Max(0, (1 - ease) / 0.28);
+                _ghostBaseOpacity = ease < 0.72 ? 1 : Math.Max(0, (1 - ease) / 0.28);
             }
             else
             {
                 SplitGhost.CornerRadius = new CornerRadius(8 + 2 * ease);
-                SplitGhost.Opacity = ease < 0.28 ? ease / 0.28 : 1;
+                _ghostBaseOpacity = ease < 0.28 ? ease / 0.28 : 1;
             }
+            ApplyGhostLook();
             return;
         }
         if (e.Visual == null) return;

@@ -228,6 +228,7 @@ public sealed partial class MainWindow
             _splitTimer.Tick += (_, _) => UpdateSplitPointer();
         }
         _splitTimer.Start();
+        BeginGhostAppear();
         UpdateSplitPointer();
     }
 
@@ -238,7 +239,15 @@ public sealed partial class MainWindow
         _splitMode = false;
         _splitTimer?.Stop();
         SplitInputOverlay.Visibility = Visibility.Collapsed;
-        SplitGhostPopup.IsOpen = false;
+        if (SplitGhostPopup.IsOpen)
+        {
+            _ghostAppearPending = false;
+            StartGhostVis(false);
+        }
+        else
+        {
+            ResetGhostVisual();
+        }
         _splitTargetLeaf = null;
         _splitSide = SnapSide.None;
     }
@@ -731,7 +740,15 @@ public sealed partial class MainWindow
         _ghostCurWinRect = g;
         SplitGhostPopup.HorizontalOffset = g.X;
         SplitGhostPopup.VerticalOffset = g.Y;
-        if (!SplitGhostPopup.IsOpen) SplitGhostPopup.IsOpen = true;
+        if (!SplitGhostPopup.IsOpen)
+        {
+            if (_ghostAppearPending)
+            {
+                _ghostAppearPending = false;
+                StartGhostVis(true);
+            }
+            SplitGhostPopup.IsOpen = true;
+        }
     }
 
     private void HideSnapPreview()
