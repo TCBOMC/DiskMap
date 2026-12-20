@@ -1,6 +1,6 @@
 #define MyAppName "DiskMap"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.1.4"
+  #define MyAppVersion "1.1.5"
 #endif
 #define MyAppPublisher "TRSEIMC"
 #define MyAppURL "https://github.com/TCBOMC/DiskMap"
@@ -157,6 +157,16 @@ french.ModeUpdateForMe=Continuer la mise à jour (pour moi)
 spanish.ModeUpdateForMe=Continuar actualización (para mí)
 russian.ModeUpdateForMe=Продолжить обновление (для меня)
 
+english.ModeUpdatePathHint=Overwrite the specified folder %1 directly without choosing a folder.
+simpchinese.ModeUpdatePathHint=覆盖指定目录 %1，直接开始安装，无需选择目录。
+tradchinese.ModeUpdatePathHint=覆蓋指定目錄 %1，直接開始安裝，無需選擇目錄。
+japanese.ModeUpdatePathHint=指定されたフォルダー %1 を直接上書き更新します。フォルダーの選択は不要です。
+korean.ModeUpdatePathHint=지정된 폴더 %1을(를) 덮어써 업데이트합니다. 폴더를 선택할 필요가 없습니다.
+german.ModeUpdatePathHint=Aktualisiert den angegebenen Ordner %1 direkt, ohne Ordnerauswahl.
+french.ModeUpdatePathHint=Met à jour le dossier spécifié %1 directement, sans choisir de dossier.
+spanish.ModeUpdatePathHint=Actualiza directamente la carpeta especificada %1, sin elegir carpeta.
+russian.ModeUpdatePathHint=Обновляет указанную папку %1 напрямую без выбора папки.
+
 english.ScopeAllUsers=all users
 simpchinese.ScopeAllUsers=所有用户
 tradchinese.ScopeAllUsers=所有使用者
@@ -264,6 +274,8 @@ var
   HigherCheck: TNewCheckBox;
 
   ChoiceParam: String;
+  UpdateDir: String;
+  UpdatePathMode: Boolean;
   ModeChosen: Boolean;
   UpdateMode: Boolean;
   SkipBecauseHigher: Boolean;
@@ -477,6 +489,20 @@ begin
     HigherText.Caption := FmtMessage(CustomMessage('HigherPageText'), [ExistingVersion, '{#MyAppVersion}']);
 end;
 
+// 指定路径更新模式（/CHOICE=updatepath /UPDATEDIR=<目录>）：
+// 不读取卸载记录，直接覆盖传入的目录，也不做已安装版本高低的比较。
+procedure EnterUpdatePathMode;
+begin
+  ModeChosen := True;
+  UpdateMode := True;
+  SkipBecauseHigher := False;
+  if UpdateDir <> '' then
+  begin
+    WizardForm.DirEdit.Text := UpdateDir;
+    WizardForm.DirBrowseButton.Enabled := False;
+  end;
+end;
+
 procedure LaunchElevated(const Choice: String);
 var
   Params: String;
@@ -494,6 +520,39 @@ begin
     CloseWizardQuietly
   else
     MsgBox(CustomMessage('MsgAdminRequired'), mbError, MB_OK);
+end;
+
+// 指定路径更新模式下的提权重启：保留 /CHOICE=updatepath 与 /UPDATEDIR，
+// 并附带 /AUTO 让提权后的实例跳过选择页直接进入安装（避免用户再点一次）。
+procedure LaunchElevatedUpdatePath;
+var
+  Params: String;
+  R: THandle;
+begin
+  Params := '/ALLUSERS /CHOICE=updatepath /UPDATEDIR="' + UpdateDir + '" /AUTO';
+  if ActiveLanguage <> '' then
+    Params := Params + ' /LANG=' + ActiveLanguage;
+  R := ShellExecuteW(0, 'runas', ExpandConstant('{srcexe}'), Params,
+    ExpandConstant('{src}'), SW_SHOWNORMAL);
+  if R > 32 then
+    CloseWizardQuietly
+  else
+    MsgBox(CustomMessage('MsgAdminRequired'), mbError, MB_OK);
+end;
+
+// 判断目标目录当前进程是否可写：目录不存在或无法创建探测文件时返回 False（需要提权）
+function DirWritable(const Dir: String): Boolean;
+var
+  Probe: String;
+begin
+  Result := False;
+  if not DirExists(Dir) then Exit;
+  Probe := AddBackslash(Dir) + '.diskmap_write_test.tmp';
+  if SaveStringToFile(Probe, '', False) then
+  begin
+    DeleteFile(Probe);
+    Result := True;
+  end;
 end;
 
 procedure BtnAllUsersClick(Sender: TObject);
@@ -530,6 +589,19 @@ begin
   WizardForm.NextButton.OnClick(WizardForm.NextButton);
 end;
 
+procedure BtnUpdatePathClick(Sender: TObject);
+begin
+  // 与“为所有用户更新”一致：先以普通权限进入界面，点击“继续更新”后
+  // 若目标目录当前不可写（例如 Program Files）再弹 UAC 提权重启自身
+  if (not IsAdmin) and (not DirWritable(UpdateDir)) then
+  begin
+    LaunchElevatedUpdatePath;
+    Exit;
+  end;
+  EnterUpdatePathMode;
+  WizardForm.NextButton.OnClick(WizardForm.NextButton);
+end;
+
 procedure CreateModePage;
 var
   Top: Integer;
@@ -539,6 +611,22 @@ begin
     CustomMessage('ModePageCaption'), CustomMessage('ModePageDescription'));
 
   Top := ScaleY(8);
+
+  // 指定路径更新模式：第一页只显示一个“继续更新”入口，不提供为所有用户/为我安装等选项
+  if UpdatePathMode then
+  begin
+    BtnUpdate := TNewButton.Create(ModePage);
+    BtnUpdate.Style := bsCommandLink;
+    BtnUpdate.Caption := CustomMessage('ModeUpdate');
+    BtnUpdate.CommandLinkHint := FmtMessage(CustomMessage('ModeUpdatePathHint'), [UpdateDir]);
+    BtnUpdate.Left := ScaleX(0);
+    BtnUpdate.Top := Top;
+    BtnUpdate.Width := ModePage.SurfaceWidth;
+    BtnUpdate.OnClick := @BtnUpdatePathClick;
+    BtnUpdate.Parent := ModePage.Surface;
+    BtnUpdate.AdjustHeightIfCommandLink;
+    Exit;
+  end;
 
   BtnAllUsers := TNewButton.Create(ModePage);
   BtnAllUsers.Style := bsCommandLink;
@@ -636,18 +724,38 @@ end;
 
 procedure InitializeWizard;
 begin
-  DetectExisting;
   ChoiceParam := Lowercase(ExpandConstant('{param:CHOICE|}'));
+  UpdateDir := RemoveBackslashUnlessRoot(RemoveQuotes(Trim(ExpandConstant('{param:UPDATEDIR|}'))));
+  if UpdateDir = '' then
+    UpdateDir := RemoveBackslashUnlessRoot(RemoveQuotes(Trim(ExpandConstant('{param:DIR|}'))));
+  UpdatePathMode := (ChoiceParam = 'updatepath') and (UpdateDir <> '');
+
+  if UpdatePathMode then
+    Log('Update path mode requested: ' + UpdateDir)
+  else
+    DetectExisting;
+
   ModeChosen := (ChoiceParam <> '') or CmdHas('/ALLUSERS') or
     CmdHas('/CURRENTUSER') or WizardSilent;
 
-  if (not WizardSilent) and (ChoiceParam = '') and
+  if UpdatePathMode then
+  begin
+    // /AUTO：由提权重启的实例携带，跳过选择页直接开始安装
+    if (not WizardSilent) and (not CmdHas('/AUTO')) then
+      CreateModePage;
+  end
+  else if (not WizardSilent) and (ChoiceParam = '') and
      (not CmdHas('/ALLUSERS')) and (not CmdHas('/CURRENTUSER')) then
     CreateModePage;
 
   CreateHigherPage;
 
-  if ChoiceParam = 'updatemachine' then
+  if UpdatePathMode then
+  begin
+    if WizardSilent or CmdHas('/AUTO') then
+      EnterUpdatePathMode;
+  end
+  else if ChoiceParam = 'updatemachine' then
   begin
     if MachineFound then
     begin

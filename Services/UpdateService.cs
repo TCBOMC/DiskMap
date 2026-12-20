@@ -366,12 +366,17 @@ public static class UpdateService
         return hex;
     }
 
-    /// <summary>启动已下载的安装包。</summary>
+    /// <summary>启动已下载的安装包，以指定路径更新模式覆盖安装到当前程序所在目录。</summary>
     public static void LaunchInstaller(string installerPath)
     {
+        // 当前程序的安装位置：即正在运行的 exe 所在目录
+        string installDir = Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory;
+        installDir = installDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
         Process.Start(new ProcessStartInfo
         {
             FileName = installerPath,
+            Arguments = $"/CHOICE=updatepath /UPDATEDIR=\"{installDir}\"",
             UseShellExecute = true,
         });
     }
