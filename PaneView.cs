@@ -132,6 +132,8 @@ internal sealed class PaneView
     private const double FilterBoxMaxWidth = 200;
     private Grid _toolbar;
     private StackPanel _navPanel;
+    private Border _navGroup;
+    private Grid _navGroupItems;
 
     // 内容区
     private readonly Grid _contentGrid;
@@ -250,15 +252,41 @@ internal sealed class PaneView
             Spacing = 4,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        BackButton = MakeToolbarButton("\uE72B", 13, L10n.Get("后退"));
-        UpButton = MakeToolbarButton("\uE74A", 13, L10n.Get("上一级文件夹"));
-        HomeButton = MakeToolbarButton("\uE80F", 13, L10n.Get("返回扫描根目录"));
+        BackButton = MakeButtonGroupItem("\uE72B", 13, L10n.Get("后退"));
+        UpButton = MakeButtonGroupItem("\uE74A", 13, L10n.Get("上一级文件夹"));
+        HomeButton = MakeButtonGroupItem("\uE80F", 13, L10n.Get("返回扫描根目录"));
         BackButton.Click += (_, _) => GoBack();
         UpButton.Click += (_, _) => GoUp();
         HomeButton.Click += (_, _) => { if (State.View != null && State.ViewRoot != 0) NavigateTo(0, true); };
-        _navPanel.Children.Add(BackButton);
-        _navPanel.Children.Add(UpButton);
-        _navPanel.Children.Add(HomeButton);
+
+        // 左上角导航按钮组（后退 / 上一级 / Home）：外框沿用普通按钮样式，
+        // 宽度 = 高度 × 按钮数量，内部按钮等宽平分、无边框、紧贴相邻
+        if (_host.RootResources["ButtonGroupItemStyle"] is Style navItemStyle)
+        {
+            BackButton.Style = navItemStyle;
+            UpButton.Style = navItemStyle;
+            HomeButton.Style = navItemStyle;
+        }
+        _navGroup = new Border
+        {
+            Height = 32,
+            Width = 32 * 3,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        if (_host.RootResources["ButtonGroupOuterStyle"] is Style navOuterStyle) _navGroup.Style = navOuterStyle;
+        _navGroupItems = new Grid();
+        for (int i = 0; i < 3; i++)
+            _navGroupItems.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(BackButton, 0);
+        Grid.SetColumn(UpButton, 1);
+        Grid.SetColumn(HomeButton, 2);
+        _navGroupItems.Children.Add(BackButton);
+        _navGroupItems.Children.Add(UpButton);
+        _navGroupItems.Children.Add(HomeButton);
+        _navGroup.Child = _navGroupItems;
+        _navGroup.SizeChanged += NavGroup_SizeChanged;
+        _navPanel.Children.Add(_navGroup);
         Grid.SetColumn(_navPanel, 0);
         _toolbar.Children.Add(_navPanel);
 
@@ -596,6 +624,27 @@ internal sealed class PaneView
         };
         ToolTipService.SetToolTip(btn, tip);
         return btn;
+    }
+
+    // 按钮组内按钮：尺寸与样式完全交给 ButtonGroupItemStyle（Stretch 填满等分列）
+    private static Button MakeButtonGroupItem(string glyph, double iconSize, string tip)
+    {
+        var btn = new Button
+        {
+            Padding = new Thickness(0),
+            Content = new FontIcon { Glyph = glyph, FontSize = iconSize },
+        };
+        ToolTipService.SetToolTip(btn, tip);
+        return btn;
+    }
+
+    // 按钮组宽度始终等于 高度 × 按钮数量，内部按钮等宽平分后即为正方形并紧贴相邻按钮
+    private void NavGroup_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (sender is not Border group || _navGroupItems == null) return;
+        if (group.ActualHeight <= 0) return;
+        double targetWidth = group.ActualHeight * _navGroupItems.Children.Count;
+        if (Math.Abs(group.Width - targetWidth) > 0.01) group.Width = targetWidth;
     }
 
     private StackPanel BuildEmptyState(out StackPanel drivePanel)
