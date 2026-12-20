@@ -47,7 +47,7 @@
     <message><source>正在导出 TSV...</source><translation>Экспорт TSV...</translation></message>
     <message><source>已导出 TSV：{0}（{1} 字节）</source><translation>TSV экспортирован: {0} ({1} байт)</translation></message>
     <message><source>导出失败</source><translation>Ошибка экспорта</translation></message>
-    <message><source>关于 DiskMap 1.1.2</source><translation>О DiskMap 1.1.2</translation></message>
+    <message><source>关于 DiskMap {0}</source><translation>О DiskMap {0}</translation></message>
     <message><source>极速磁盘空间分析工具</source><translation>Быстрый анализатор дискового пространства</translation></message>
     <message><source>· 扫描核心：Rust 多线程 FindFirstFileExW，稀疏/压缩文件按实际占用统计</source><translation>· Ядро сканирования: многопоточный FindFirstFileExW на Rust, разреженные/сжатые файлы по фактическому размеру</translation></message>
     <message><source>· 扫描过程中按已扫描内容实时重排矩形树图（刷新率可在设置中调整，默认 10 fps）</source><translation>· Treemap перестраивается в реальном времени во время сканирования (частота настраивается, по умолчанию 10 fps)</translation></message>
@@ -143,5 +143,14 @@
     <message><source>已删除</source><translation>Удалено</translation></message>
     <message><source>删除失败</source><translation>Ошибка удаления</translation></message>
     <message><source>设置与导出</source><translation>Настройки и экспорт</translation></message>
+    <message><source>启动时自动检查更新</source><translation>Проверять обновления при запуске</translation></message>
+    <message><source>发现新版本</source><translation>Доступна новая версия</translation></message>
+    <message><source>发现新版本说明</source><translation>Текущая версия {0}, доступна новая версия {1}. Скачать и установить обновление сейчас?</translation></message>
+    <message><source>关闭检查更新功能</source><translation>Отключить проверку обновлений</translation></message>
+    <message><source>复制下载链接</source><translation>Копировать ссылку для скачивания</translation></message>
+    <message><source>已复制下载链接</source><translation>Ссылка скопирована</translation></message>
+    <message><source>更新</source><translation>Обновить</translation></message>
+    <message><source>正在下载更新…</source><translation>Загрузка обновления…</translation></message>
+    <message><source>下载更新失败</source><translation>Не удалось скачать обновление. Проверьте подключение и повторите попытку или скопируйте ссылку для скачивания.</translation></message>
 </context>
 </TS>

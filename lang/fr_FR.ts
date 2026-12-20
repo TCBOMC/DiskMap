@@ -47,7 +47,7 @@
     <message><source>正在导出 TSV...</source><translation>Export TSV en cours...</translation></message>
     <message><source>已导出 TSV：{0}（{1} 字节）</source><translation>TSV exporté : {0} ({1} octets)</translation></message>
     <message><source>导出失败</source><translation>Échec de l’export</translation></message>
-    <message><source>关于 DiskMap 1.1.2</source><translation>À propos de DiskMap 1.1.2</translation></message>
+    <message><source>关于 DiskMap {0}</source><translation>À propos de DiskMap {0}</translation></message>
     <message><source>极速磁盘空间分析工具</source><translation>Analyseur d’espace disque rapide</translation></message>
     <message><source>· 扫描核心：Rust 多线程 FindFirstFileExW，稀疏/压缩文件按实际占用统计</source><translation>· Moteur d’analyse : FindFirstFileExW multithread en Rust, fichiers clairsemés/compressés comptés par allocation réelle</translation></message>
     <message><source>· 扫描过程中按已扫描内容实时重排矩形树图（刷新率可在设置中调整，默认 10 fps）</source><translation>· Le treemap se réorganise en direct pendant l’analyse (fréquence réglable dans les paramètres, 10 fps par défaut)</translation></message>
@@ -143,5 +143,14 @@
     <message><source>已删除</source><translation>Supprimé</translation></message>
     <message><source>删除失败</source><translation>Échec de la suppression</translation></message>
     <message><source>设置与导出</source><translation>Paramètres et export</translation></message>
+    <message><source>启动时自动检查更新</source><translation>Rechercher les mises à jour au démarrage</translation></message>
+    <message><source>发现新版本</source><translation>Nouvelle version disponible</translation></message>
+    <message><source>发现新版本说明</source><translation>Version actuelle {0}, la version {1} est disponible. Télécharger et installer la mise à jour maintenant ?</translation></message>
+    <message><source>关闭检查更新功能</source><translation>Désactiver la recherche de mises à jour</translation></message>
+    <message><source>复制下载链接</source><translation>Copier le lien de téléchargement</translation></message>
+    <message><source>已复制下载链接</source><translation>Lien de téléchargement copié</translation></message>
+    <message><source>更新</source><translation>Mettre à jour</translation></message>
+    <message><source>正在下载更新…</source><translation>Téléchargement de la mise à jour…</translation></message>
+    <message><source>下载更新失败</source><translation>Échec du téléchargement de la mise à jour. Vérifiez la connexion et réessayez, ou copiez le lien de téléchargement.</translation></message>
 </context>
 </TS>

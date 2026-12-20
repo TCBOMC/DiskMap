@@ -159,7 +159,7 @@ public sealed class ConsoleIo : IDisposable
 
 public static class Cli
 {
-    public const string Version = "1.0.0";
+    public static string Version => UpdateService.CurrentVersionText;
 
     public static int Run(string[] args)
     {

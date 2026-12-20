@@ -47,7 +47,7 @@
     <message><source>正在导出 TSV...</source><translation>TSV wird exportiert...</translation></message>
     <message><source>已导出 TSV：{0}（{1} 字节）</source><translation>TSV exportiert: {0} ({1} Bytes)</translation></message>
     <message><source>导出失败</source><translation>Export fehlgeschlagen</translation></message>
-    <message><source>关于 DiskMap 1.1.2</source><translation>Über DiskMap 1.1.2</translation></message>
+    <message><source>关于 DiskMap {0}</source><translation>Über DiskMap {0}</translation></message>
     <message><source>极速磁盘空间分析工具</source><translation>Schneller Datenträger-Analyzer</translation></message>
     <message><source>· 扫描核心：Rust 多线程 FindFirstFileExW，稀疏/压缩文件按实际占用统计</source><translation>· Scan-Kern: Rust-Multithreading FindFirstFileExW, Sparse-/komprimierte Dateien nach tatsächlicher Belegung</translation></message>
     <message><source>· 扫描过程中按已扫描内容实时重排矩形树图（刷新率可在设置中调整，默认 10 fps）</source><translation>· Treemap wird während des Scans live neu angeordnet (Aktualisierungsrate in Einstellungen einstellbar, Standard 10 fps)</translation></message>
@@ -143,5 +143,14 @@
     <message><source>已删除</source><translation>Gelöscht</translation></message>
     <message><source>删除失败</source><translation>Löschen fehlgeschlagen</translation></message>
     <message><source>设置与导出</source><translation>Einstellungen und Export</translation></message>
+    <message><source>启动时自动检查更新</source><translation>Beim Start auf Updates prüfen</translation></message>
+    <message><source>发现新版本</source><translation>Neue Version verfügbar</translation></message>
+    <message><source>发现新版本说明</source><translation>Aktuelle Version {0}, neue Version {1} ist verfügbar. Update jetzt herunterladen und installieren?</translation></message>
+    <message><source>关闭检查更新功能</source><translation>Update-Prüfung deaktivieren</translation></message>
+    <message><source>复制下载链接</source><translation>Download-Link kopieren</translation></message>
+    <message><source>已复制下载链接</source><translation>Download-Link kopiert</translation></message>
+    <message><source>更新</source><translation>Aktualisieren</translation></message>
+    <message><source>正在下载更新…</source><translation>Update wird heruntergeladen…</translation></message>
+    <message><source>下载更新失败</source><translation>Download des Updates fehlgeschlagen. Verbindung prüfen und erneut versuchen oder den Download-Link manuell kopieren.</translation></message>
 </context>
 </TS>

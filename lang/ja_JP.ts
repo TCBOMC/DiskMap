@@ -47,7 +47,7 @@
     <message><source>正在导出 TSV...</source><translation>TSV をエクスポート中...</translation></message>
     <message><source>已导出 TSV：{0}（{1} 字节）</source><translation>TSV をエクスポートしました: {0}（{1} バイト）</translation></message>
     <message><source>导出失败</source><translation>エクスポートに失敗しました</translation></message>
-    <message><source>关于 DiskMap 1.1.2</source><translation>DiskMap 1.1.2 について</translation></message>
+    <message><source>关于 DiskMap {0}</source><translation>DiskMap {0} について</translation></message>
     <message><source>极速磁盘空间分析工具</source><translation>高速ディスク領域分析ツール</translation></message>
     <message><source>· 扫描核心：Rust 多线程 FindFirstFileExW，稀疏/压缩文件按实际占用统计</source><translation>· スキャンエンジン: Rust マルチスレッド FindFirstFileExW、スパース/圧縮ファイルは実割り当てで集計</translation></message>
     <message><source>· 扫描过程中按已扫描内容实时重排矩形树图（刷新率可在设置中调整，默认 10 fps）</source><translation>· スキャン中にツリーマップをリアルタイム再配置（更新レートは設定で変更可、既定 10 fps）</translation></message>
@@ -143,5 +143,14 @@
     <message><source>已删除</source><translation>削除しました</translation></message>
     <message><source>删除失败</source><translation>削除に失敗しました</translation></message>
     <message><source>设置与导出</source><translation>設定とエクスポート</translation></message>
+    <message><source>启动时自动检查更新</source><translation>起動時に更新を確認</translation></message>
+    <message><source>发现新版本</source><translation>新しいバージョンがあります</translation></message>
+    <message><source>发现新版本说明</source><translation>現在のバージョンは {0}、新しいバージョン {1} が公開されています。今すぐ更新プログラムをダウンロードしてインストールしますか？</translation></message>
+    <message><source>关闭检查更新功能</source><translation>更新の確認をオフにする</translation></message>
+    <message><source>复制下载链接</source><translation>ダウンロードリンクをコピー</translation></message>
+    <message><source>已复制下载链接</source><translation>ダウンロードリンクをコピーしました</translation></message>
+    <message><source>更新</source><translation>更新</translation></message>
+    <message><source>正在下载更新…</source><translation>更新をダウンロードしています…</translation></message>
+    <message><source>下载更新失败</source><translation>更新のダウンロードに失敗しました。接続を確認して再試行するか、ダウンロードリンクをコピーしてください。</translation></message>
 </context>
 </TS>

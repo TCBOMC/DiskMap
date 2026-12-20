@@ -47,7 +47,7 @@
     <message><source>正在导出 TSV...</source><translation>正在导出 TSV...</translation></message>
     <message><source>已导出 TSV：{0}（{1} 字节）</source><translation>已导出 TSV：{0}（{1} 字节）</translation></message>
     <message><source>导出失败</source><translation>导出失败</translation></message>
-    <message><source>关于 DiskMap 1.1.2</source><translation>关于 DiskMap 1.1.2</translation></message>
+    <message><source>关于 DiskMap {0}</source><translation>关于 DiskMap {0}</translation></message>
     <message><source>极速磁盘空间分析工具</source><translation>极速磁盘空间分析工具</translation></message>
     <message><source>· 扫描核心：Rust 多线程 FindFirstFileExW，稀疏/压缩文件按实际占用统计</source><translation>· 扫描核心：Rust 多线程 FindFirstFileExW，稀疏/压缩文件按实际占用统计</translation></message>
     <message><source>· 扫描过程中按已扫描内容实时重排矩形树图（刷新率可在设置中调整，默认 10 fps）</source><translation>· 扫描过程中按已扫描内容实时重排矩形树图（刷新率可在设置中调整，默认 10 fps）</translation></message>
@@ -143,5 +143,14 @@
     <message><source>已删除</source><translation>已删除</translation></message>
     <message><source>删除失败</source><translation>删除失败</translation></message>
     <message><source>设置与导出</source><translation>设置与导出</translation></message>
+    <message><source>启动时自动检查更新</source><translation>启动时自动检查更新</translation></message>
+    <message><source>发现新版本</source><translation>发现新版本</translation></message>
+    <message><source>发现新版本说明</source><translation>当前版本 {0}，新版本 {1} 已发布。是否立即下载并安装更新？</translation></message>
+    <message><source>关闭检查更新功能</source><translation>关闭检查更新功能</translation></message>
+    <message><source>复制下载链接</source><translation>复制下载链接</translation></message>
+    <message><source>已复制下载链接</source><translation>已复制下载链接</translation></message>
+    <message><source>更新</source><translation>更新</translation></message>
+    <message><source>正在下载更新…</source><translation>正在下载更新…</translation></message>
+    <message><source>下载更新失败</source><translation>下载更新失败，请检查网络连接后重试，或复制下载链接手动下载。</translation></message>
 </context>
 </TS>

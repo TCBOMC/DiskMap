@@ -15,6 +15,7 @@ public sealed class AppSettings
     public string Language { get; set; } = LocalizationService.SystemLanguage; // "" = 跟随系统
     public int DetailMode { get; set; } = 0; // 0 = 悬停时显示详情, 1 = 点击时显示详情
     public bool ShowFreeSpace { get; set; } = false; // 是否在盘符根视图显示剩余空间占位
+    public bool CheckForUpdates { get; set; } = true; // 启动时自动检查更新
 
     private static string SettingsDir =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DiskMap");

@@ -41,6 +41,8 @@ public sealed partial class MainWindow : Window
     private MenuFlyoutSubItem _languageSub;
     private MenuFlyoutSubItem _detailModeSub;
     private ToggleMenuFlyoutItem _freeSpaceItem;
+    private ToggleMenuFlyoutItem _checkUpdatesItem;
+    private bool _updateCheckStarted;
 
     public LocalizationService Loc => LocalizationService.Instance;
 
@@ -162,6 +164,10 @@ public sealed partial class MainWindow : Window
         }
         if (_initialized) return;
         _initialized = true;
+
+        // 每次启动清理下载目录里的旧安装包（<= 当前版本全删，> 当前版本只留版本号最高的一个）
+        UpdateService.CleanupDownloadedInstallers();
+
         if (!string.IsNullOrWhiteSpace(App.StartupPath))
         {
             var pane = ActivePane;
@@ -171,6 +177,34 @@ public sealed partial class MainWindow : Window
                 pane.SetInputTexts(path, pane.FilterBox.Text ?? string.Empty);
                 DispatcherQueue.TryEnqueue(() => pane.StartScan(path));
             }
+        }
+
+        if (!_updateCheckStarted)
+        {
+            _updateCheckStarted = true;
+            _ = CheckForUpdatesOnStartupAsync();
+        }
+    }
+
+    /// <summary>启动时静默检查更新：无更新或连接失败不提示，有新版本才弹窗。</summary>
+    private async Task CheckForUpdatesOnStartupAsync()
+    {
+        try
+        {
+            if (!AppSettings.Load().CheckForUpdates) return;
+
+            UpdateInfo info = await UpdateService.CheckForUpdateAsync();
+            if (info == null) return;
+
+            // 检查期间用户可能在设置里关闭了检查更新
+            if (!AppSettings.Load().CheckForUpdates) return;
+            if (RootGrid.XamlRoot == null) return;
+
+            await UpdateDialog.ShowAsync(RootGrid.XamlRoot, RootGrid.ActualTheme, info);
+        }
+        catch
+        {
+            // 更新检查的任何异常都不应影响正常启动
         }
     }
 
@@ -759,6 +793,10 @@ public sealed partial class MainWindow : Window
         _freeSpaceItem.Click += FreeSpaceItem_Click;
         _settingsMenu.Items.Add(_freeSpaceItem);
 
+        _checkUpdatesItem = new ToggleMenuFlyoutItem { Text = L10n.Get("启动时自动检查更新") };
+        _checkUpdatesItem.Click += CheckUpdatesItem_Click;
+        _settingsMenu.Items.Add(_checkUpdatesItem);
+
         var langSub = new MenuFlyoutSubItem { Text = L10n.Get("界面语言") };
         foreach (var option in LocalizationService.Instance.Languages)
         {
@@ -787,6 +825,7 @@ public sealed partial class MainWindow : Window
         UpdateThemeMenuChecks();
         UpdateDetailModeMenuChecks();
         UpdateFreeSpaceMenuCheck();
+        UpdateCheckUpdatesMenuCheck();
         UpdateLanguageMenuChecks();
     }
 
@@ -804,6 +843,7 @@ public sealed partial class MainWindow : Window
         UpdateThemeMenuChecks();
         UpdateDetailModeMenuChecks();
         UpdateFreeSpaceMenuCheck();
+        UpdateCheckUpdatesMenuCheck();
         UpdateLanguageMenuChecks();
         _settingsMenu.ShowAt(anchor);
     }
@@ -834,6 +874,11 @@ public sealed partial class MainWindow : Window
     private void UpdateFreeSpaceMenuCheck()
     {
         if (_freeSpaceItem != null) _freeSpaceItem.IsChecked = _settings.ShowFreeSpace;
+    }
+
+    private void UpdateCheckUpdatesMenuCheck()
+    {
+        if (_checkUpdatesItem != null) _checkUpdatesItem.IsChecked = _settings.CheckForUpdates;
     }
 
     private void UpdateLanguageMenuChecks()
@@ -940,6 +985,13 @@ public sealed partial class MainWindow : Window
                 p.ApplyFreeSpaceOption();
     }
 
+    private void CheckUpdatesItem_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.CheckForUpdates = !_settings.CheckForUpdates;
+        _settings.Save();
+        UpdateCheckUpdatesMenuCheck();
+    }
+
     private void ThemeItem_Click(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement fe && int.TryParse(fe.Tag?.ToString(), out int t))
@@ -1029,7 +1081,7 @@ public sealed partial class MainWindow : Window
         var dialog = new ContentDialog
         {
             XamlRoot = RootGrid.XamlRoot,
-            Title = L10n.Get("关于 DiskMap 1.1.2"),
+            Title = L10n.Fmt("关于 DiskMap {0}", UpdateService.CurrentVersionText),
             Content = string.Join("\n\n",
                 L10n.Get("极速磁盘空间分析工具"),
                 L10n.Get("· 扫描核心：Rust 多线程 FindFirstFileExW，稀疏/压缩文件按实际占用统计") + "\n" +
