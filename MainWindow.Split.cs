@@ -282,7 +282,7 @@ public sealed partial class MainWindow
             }
             DismissPreview(true, GhostRectInSplitHost(wx, wy, winW, winH));
             HideSnapPreview();
-            ShowGhostNearCursor(wx, wy, winW, winH);
+            SplitSyncGhostFollow(wx, wy, winW, winH);
             return;
         }
 
@@ -307,7 +307,7 @@ public sealed partial class MainWindow
             }
             _splitTargetLeaf = _previewLeaf;
             _splitSide = _previewSide;
-            SplitGhostPopup.IsOpen = false;
+            if (_ghostMorphEntry == null) SplitGhostPopup.IsOpen = false;
             return;
         }
 
@@ -362,7 +362,7 @@ public sealed partial class MainWindow
                 StartSplitAnim(entries, true, SplitAnimExitMs);
             }
             HideSnapPreview();
-            ShowGhostNearCursor(wx, wy, winW, winH);
+            SplitSyncGhostFollow(wx, wy, winW, winH);
             return;
         }
 
@@ -602,9 +602,24 @@ public sealed partial class MainWindow
         _previewOrigColSpan = origColSpan;
 
         SplitHost.UpdateLayout();
-        SplitGhostPopup.IsOpen = false;
+
+        // 新建占位时：跟随鼠标的框从当前位置/尺寸变形飞到加号按钮容器（蓝框区域）矩形，加号与工具栏在目标位置原地渐显
+        SplitAnimEntry ghostEntry = null;
+        if (!reuse && ghostFrom != null && previewPane.Root != null)
+        {
+            Rect targetHost = default;
+            if (previewPane.ContentCard != null) targetHost = SplitLayoutRect(previewPane.ContentCard);
+            if (targetHost.Width < 2 || targetHost.Height < 2) targetHost = SplitLayoutRect(previewPane.Root);
+            if (targetHost.Width > 1 && targetHost.Height > 1)
+            {
+                Rect fromWin = CurrentGhostWindowRect(ghostFrom.Value);
+                ghostEntry = CreateGhostMorphEntry(fromWin, SplitHostToWindowRect(targetHost), true);
+            }
+        }
+        if (ghostEntry == null) SplitGhostPopup.IsOpen = false;
 
         var entries = BuildSplitLayoutEntries(snap, ghostFrom);
+        if (ghostEntry != null) entries.Add(ghostEntry);
         StartSplitAnim(entries, false, reuse ? SplitAnimMoveMs : SplitAnimEnterMs);
     }
 
@@ -713,6 +728,7 @@ public sealed partial class MainWindow
     {
         // 以主窗口中心为参照，浮层出现在光标的对角方向
         Rect g = ComputeGhostRect(wx, wy, winW, winH);
+        _ghostCurWinRect = g;
         SplitGhostPopup.HorizontalOffset = g.X;
         SplitGhostPopup.VerticalOffset = g.Y;
         if (!SplitGhostPopup.IsOpen) SplitGhostPopup.IsOpen = true;

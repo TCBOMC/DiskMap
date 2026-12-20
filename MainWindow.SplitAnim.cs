@@ -24,6 +24,9 @@ public sealed partial class MainWindow
         public double FromOpacity = 1;
         public double ToOpacity = 1;
         public bool Detached;
+        public bool Ghost;
+        public int GhostMode;
+        public Rect CurrentRect;
         public bool TopHosted;
         public Panel TopOrigParent;
         public int TopOrigIndex;
@@ -47,6 +50,58 @@ public sealed partial class MainWindow
     private double _splitAnimMs = SplitAnimMoveMs;
     private bool _splitAnimExitEase;
     private readonly List<(FrameworkElement Element, int Z)> _splitZOrderSaved = new();
+    private SplitAnimEntry _ghostMorphEntry;
+    private Rect? _ghostCurWinRect;
+
+    private Rect CurrentGhostWindowRect(Rect fallbackHost)
+    {
+        if (_ghostCurWinRect is Rect cur && cur.Width > 1 && cur.Height > 1) return cur;
+        if (SplitGhostPopup.IsOpen)
+        {
+            double w = SplitGhost.Width > 1 ? SplitGhost.Width : SplitGhostWidth;
+            double h = SplitGhost.Height > 1 ? SplitGhost.Height : SplitGhostHeight;
+            return new Rect(SplitGhostPopup.HorizontalOffset, SplitGhostPopup.VerticalOffset, w, h);
+        }
+        return SplitHostToWindowRect(fallbackHost);
+    }
+
+    private Rect SplitHostToWindowRect(Rect r)
+    {
+        try
+        {
+            return SplitHost.TransformToVisual(RootGrid).TransformBounds(r);
+        }
+        catch
+        {
+            return r;
+        }
+    }
+
+    private void ResetGhostVisual()
+    {
+        SplitGhost.Width = SplitGhostWidth;
+        SplitGhost.Height = SplitGhostHeight;
+        SplitGhost.CornerRadius = new CornerRadius(10);
+        SplitGhost.Opacity = 1;
+        SplitGhostPopup.IsOpen = false;
+    }
+
+    private void SplitSyncGhostFollow(double wx, double wy, double winW, double winH)
+    {
+        if (_ghostMorphEntry != null)
+        {
+            if (_ghostMorphEntry.GhostMode == 1) _ghostMorphEntry.To = ComputeGhostRect(wx, wy, winW, winH);
+            return;
+        }
+        ShowGhostNearCursor(wx, wy, winW, winH);
+    }
+
+    private SplitAnimEntry CreateGhostMorphEntry(Rect fromWin, Rect toWin, bool entering)
+    {
+        var e = new SplitAnimEntry { Ghost = true, GhostMode = entering ? 0 : 1, From = fromWin, To = toWin };
+        _ghostMorphEntry = e;
+        return e;
+    }
 
     private void SplitElevatePreviewPane()
     {
@@ -120,6 +175,28 @@ public sealed partial class MainWindow
 
     private void ApplySplitAnimFrame(SplitAnimEntry e, double ease)
     {
+        if (e.Ghost)
+        {
+            Rect g = SplitLerpRect(e.From, e.To, ease);
+            e.CurrentRect = g;
+            _ghostCurWinRect = g;
+            SplitGhost.Width = g.Width;
+            SplitGhost.Height = g.Height;
+            SplitGhostPopup.HorizontalOffset = g.X;
+            SplitGhostPopup.VerticalOffset = g.Y;
+            SplitGhostPopup.IsOpen = true;
+            if (e.GhostMode == 0)
+            {
+                SplitGhost.CornerRadius = new CornerRadius(10 - 2 * ease);
+                SplitGhost.Opacity = ease < 0.72 ? 1 : Math.Max(0, (1 - ease) / 0.28);
+            }
+            else
+            {
+                SplitGhost.CornerRadius = new CornerRadius(8 + 2 * ease);
+                SplitGhost.Opacity = ease < 0.28 ? ease / 0.28 : 1;
+            }
+            return;
+        }
         if (e.Visual == null) return;
         Rect cur = SplitLerpRect(e.From, e.To, ease);
         if (e.ClipGeo != null) e.ClipGeo.Rect = new Rect(0, 0, cur.Width, cur.Height);
@@ -154,6 +231,11 @@ public sealed partial class MainWindow
         _splitAnimWatch.Restart();
         foreach (var e in entries)
         {
+            if (e.Ghost)
+            {
+                _splitAnimEntries.Add(e);
+                continue;
+            }
             if (e.Visual == null) continue;
             e.Pane?.BeginSplitScaleHold();
             e.OrigClip = e.Visual.Clip;
@@ -227,8 +309,33 @@ public sealed partial class MainWindow
         if (p >= 1) CompleteSplitAnim();
     }
 
-    private void RestoreSplitEntry(SplitAnimEntry e)
+    private void RestoreSplitEntry(SplitAnimEntry e, bool completed)
     {
+        if (e.Ghost)
+        {
+            if (completed)
+            {
+                ResetGhostVisual();
+                if (e.GhostMode == 1)
+                {
+                    _ghostCurWinRect = e.To;
+                    SplitGhostPopup.HorizontalOffset = e.To.X;
+                    SplitGhostPopup.VerticalOffset = e.To.Y;
+                    SplitGhostPopup.IsOpen = true;
+                }
+                else
+                {
+                    _ghostCurWinRect = null;
+                }
+            }
+            else
+            {
+                _ghostCurWinRect = e.CurrentRect.Width > 1 && e.CurrentRect.Height > 1 ? e.CurrentRect : null;
+                ResetGhostVisual();
+            }
+            if (ReferenceEquals(_ghostMorphEntry, e)) _ghostMorphEntry = null;
+            return;
+        }
         if (e.Detached)
         {
             e.Completed?.Invoke();
@@ -267,7 +374,7 @@ public sealed partial class MainWindow
         if (_splitAnimEntries.Count == 0) return;
         var list = new List<SplitAnimEntry>(_splitAnimEntries);
         _splitAnimEntries.Clear();
-        foreach (var e in list) RestoreSplitEntry(e);
+        foreach (var e in list) RestoreSplitEntry(e, true);
     }
 
     private void CancelSplitAnim()
@@ -277,7 +384,7 @@ public sealed partial class MainWindow
         if (_splitAnimEntries.Count == 0) return;
         var list = new List<SplitAnimEntry>(_splitAnimEntries);
         _splitAnimEntries.Clear();
-        foreach (var e in list) RestoreSplitEntry(e);
+        foreach (var e in list) RestoreSplitEntry(e, false);
     }
 
     private Rect SplitLayoutRect(FrameworkElement fe)
@@ -364,7 +471,12 @@ public sealed partial class MainWindow
             if (to.Width < 1 || to.Height < 1) continue;
             Rect from;
             if (snap != null && snap.TryGetValue(fe, out Rect old)) from = old;
-            else if (ghostForNewPreview is Rect g && ReferenceEquals(fe, _previewPane?.Root)) from = g;
+            else if (ghostForNewPreview is Rect g && ReferenceEquals(fe, _previewPane?.Root))
+            {
+                // 新占位面板直接出现在目标位置并渐显，移动与变形由跟随鼠标的框承担
+                list.Add(new SplitAnimEntry { Visual = fe, Pane = pane, From = to, To = to, FromOpacity = 0, ToOpacity = 1 });
+                continue;
+            }
             else continue;
             if (from.Width < 1 || from.Height < 1) continue;
             if (SplitRectDiff(from, to) < 0.75) continue;
@@ -387,6 +499,12 @@ public sealed partial class MainWindow
             pane.Dispose();
             return;
         }
+        Rect morphFromHost = from;
+        if (pane?.ContentCard != null)
+        {
+            Rect card = SplitLayoutRect(pane.ContentCard);
+            if (card.Width > 1 && card.Height > 1) morphFromHost = card;
+        }
         if (fe.Parent is Panel p) p.Children.Remove(fe);
         fe.RenderTransform = null;
         fe.Opacity = 1;
@@ -397,7 +515,8 @@ public sealed partial class MainWindow
         Canvas.SetLeft(fe, from.X);
         Canvas.SetTop(fe, from.Y);
         SplitFloatLayer.Children.Add(fe);
-        Rect to = target ?? new Rect(from.X + from.Width * 0.08, from.Y + from.Height * 0.08,
+        bool morphGhost = target is Rect ghostHost && ghostHost.Width > 1 && ghostHost.Height > 1;
+        Rect to = morphGhost ? from : target ?? new Rect(from.X + from.Width * 0.08, from.Y + from.Height * 0.08,
             Math.Max(1, from.Width * 0.84), Math.Max(1, from.Height * 0.84));
         list.Add(new SplitAnimEntry
         {
@@ -414,6 +533,12 @@ public sealed partial class MainWindow
                 pane.Dispose();
             },
         });
+        if (morphGhost)
+        {
+            // 加号与工具栏原地渐隐，跟随鼠标的框从加号按钮容器（蓝框区域）变形飞回鼠标旁
+            Rect ghostWin = SplitHostToWindowRect(target.Value);
+            list.Add(CreateGhostMorphEntry(SplitHostToWindowRect(morphFromHost), ghostWin, false));
+        }
     }
 
     private Rect ComputeGhostRect(double wx, double wy, double winW, double winH)
