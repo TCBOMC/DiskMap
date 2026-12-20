@@ -560,6 +560,9 @@
         <Grid x:Name="SplitHost" Grid.Row="1" Margin="12,2,12,8">
             <Grid x:Name="SplitRoot" />
 
+            <!-- 分屏动画浮动层：退场中的加号占位面板移入此处继续飞向鼠标矩形 -->
+            <Canvas x:Name="SplitFloatLayer" IsHitTestVisible="False" />
+
             <!-- 分屏模式输入层：拦截点击以确认/取消贴靠 -->
             <Grid
                 x:Name="SplitInputOverlay"

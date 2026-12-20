@@ -125,7 +125,7 @@ public sealed partial class MainWindow
             CloseTab(ws.Item);
             return;
         }
-        if (ReferenceEquals(ws, _active) && _previewActive) RevertPreview();
+        if (ReferenceEquals(ws, _active) && _previewActive) DismissPreview(false, null);
 
         FrameworkElement visual = pane.Root;
         if (visual.Parent is Grid splitPanel && splitPanel.Children.Count >= 2)
@@ -234,7 +234,7 @@ public sealed partial class MainWindow
     private void ExitSplitMode()
     {
         if (!_splitMode) return;
-        RevertPreview();
+        DismissPreview(true, null);
         _splitMode = false;
         _splitTimer?.Stop();
         SplitInputOverlay.Visibility = Visibility.Collapsed;
@@ -280,7 +280,7 @@ public sealed partial class MainWindow
                 ExitSplitMode();
                 return;
             }
-            RevertPreview();
+            DismissPreview(true, GhostRectInSplitHost(wx, wy, winW, winH));
             HideSnapPreview();
             ShowGhostNearCursor(wx, wy, winW, winH);
             return;
@@ -297,27 +297,28 @@ public sealed partial class MainWindow
             hostPoint = new Point(wx, wy);
         }
 
-        // 预览已生效：以原面板区域为判定基准，保持布局稳定不抖动
-        if (_previewActive && _previewLeaf != null)
+        // 预览已生效且指针仍在原面板区域：以原面板区域为判定基准保持稳定，仅侧边变化时占位面板飞向新位置
+        if (_previewActive && _previewLeaf != null && InSplitRect(hostPoint, _previewRect))
         {
-            if (hostPoint.X >= _previewRect.X && hostPoint.Y >= _previewRect.Y &&
-                hostPoint.X <= _previewRect.X + _previewRect.Width &&
-                hostPoint.Y <= _previewRect.Y + _previewRect.Height)
+            var sideNow = SideFromPoint(hostPoint, _previewRect);
+            if (sideNow != _previewSide)
             {
-                var sideNow = SideFromPoint(hostPoint, _previewRect);
-                if (sideNow != _previewSide)
-                {
-                    var lf = _previewLeaf;
-                    var rc = _previewRect;
-                    RevertPreview();
-                    ApplyPreview(lf, sideNow, rc);
-                }
-                _splitTargetLeaf = _previewLeaf;
-                _splitSide = _previewSide;
-                SplitGhostPopup.IsOpen = false;
-                return;
+                ShowPreview(_previewLeaf, sideNow, _previewRect, null, GhostRectInSplitHost(wx, wy, winW, winH));
             }
-            RevertPreview();
+            _splitTargetLeaf = _previewLeaf;
+            _splitSide = _previewSide;
+            SplitGhostPopup.IsOpen = false;
+            return;
+        }
+
+        // 需要按原始布局重新命中：预览激活时先记录当前视觉快照并临时还原布局，占位面板实例保留用于复用
+        Dictionary<FrameworkElement, Rect> snap = null;
+        bool hadPreview = _previewActive && _previewLeaf != null;
+        if (hadPreview)
+        {
+            snap = SnapshotSplitVisuals();
+            CancelSplitAnim();
+            TearDownPreviewLayout(keepPane: true);
             SplitHost.UpdateLayout();
         }
 
@@ -351,7 +352,15 @@ public sealed partial class MainWindow
 
         if (hitLeaf == null || hitRect.Width <= 0 || hitRect.Height <= 0)
         {
-            RevertPreview();
+            if (hadPreview)
+            {
+                var pane = _previewPane;
+                _previewPane = null;
+                Rect ghost = GhostRectInSplitHost(wx, wy, winW, winH);
+                var entries = BuildSplitLayoutEntries(snap, null);
+                if (pane != null) AddSplitRetireEntry(entries, pane, snap, ghost);
+                StartSplitAnim(entries, true, SplitAnimExitMs);
+            }
             HideSnapPreview();
             ShowGhostNearCursor(wx, wy, winW, winH);
             return;
@@ -360,8 +369,12 @@ public sealed partial class MainWindow
         var side = SideFromPoint(hostPoint, hitRect);
         _splitTargetLeaf = hitLeaf;
         _splitSide = side;
-        SplitGhostPopup.IsOpen = false;
-        ApplyPreview(hitLeaf, side, hitRect);
+        ShowPreview(hitLeaf, side, hitRect, snap, GhostRectInSplitHost(wx, wy, winW, winH));
+    }
+
+    private static bool InSplitRect(Point p, Rect r)
+    {
+        return p.X >= r.X && p.Y >= r.Y && p.X <= r.X + r.Width && p.Y <= r.Y + r.Height;
     }
 
     // “H”形四等分贴靠区域：左 25% 宽、右 25% 宽，中间 50% 宽再上下各半
@@ -528,9 +541,23 @@ public sealed partial class MainWindow
     }
 
     // 悬停时真实执行布局变化：原面板让出半边并重新布局，新侧放入一个完整面板（工具栏 + 加号页）
-    private void ApplyPreview(SplitLeaf leaf, SnapSide side, Rect rect)
+    // snap 非空表示调用方已完成快照与旧预览拆除（占位面板在 _previewPane 中复用）
+    private void ShowPreview(SplitLeaf leaf, SnapSide side, Rect rect, Dictionary<FrameworkElement, Rect> snap, Rect? ghostFrom)
     {
         if (leaf?.Visual == null) return;
+        if (_previewActive && ReferenceEquals(_previewLeaf, leaf) && _previewSide == side && _previewRect == rect) return;
+        if (leaf.Visual.Parent is not Panel) return;
+
+        if (snap == null)
+        {
+            snap = SnapshotSplitVisuals();
+            CancelSplitAnim();
+            if (_previewActive)
+            {
+                TearDownPreviewLayout(keepPane: true);
+                SplitHost.UpdateLayout();
+            }
+        }
         if (leaf.Visual.Parent is not Panel parent) return;
         int index = parent.Children.IndexOf(leaf.Visual);
         if (index < 0) return;
@@ -541,10 +568,17 @@ public sealed partial class MainWindow
         int origRowSpan = Grid.GetRowSpan(leaf.Visual);
         int origColSpan = Grid.GetColumnSpan(leaf.Visual);
 
-        parent.Children.RemoveAt(index);
-        var previewPane = new PaneView(this);
-        previewPane.SetInputTexts(string.Empty, string.Empty);
+        PaneView previewPane = _previewPane;
+        bool reuse = previewPane != null;
+        if (!reuse)
+        {
+            previewPane = new PaneView(this);
+            previewPane.SetInputTexts(string.Empty, string.Empty);
+            _previewPane = previewPane;
+        }
         previewPane.ShowPlusPreview();
+
+        parent.Children.RemoveAt(index);
         var splitPanel = new Grid();
         PlaceInSplit(splitPanel, leaf.Visual, previewPane.Root, side);
 
@@ -557,7 +591,6 @@ public sealed partial class MainWindow
 
         _previewActive = true;
         _previewLeaf = leaf;
-        _previewPane = previewPane;
         _previewSide = side;
         _previewRect = rect;
         _previewPanel = splitPanel;
@@ -567,20 +600,29 @@ public sealed partial class MainWindow
         _previewOrigCol = origCol;
         _previewOrigRowSpan = origRowSpan;
         _previewOrigColSpan = origColSpan;
+
+        SplitHost.UpdateLayout();
+        SplitGhostPopup.IsOpen = false;
+
+        var entries = BuildSplitLayoutEntries(snap, ghostFrom);
+        StartSplitAnim(entries, false, reuse ? SplitAnimMoveMs : SplitAnimEnterMs);
     }
 
-    // 取消预览：把原面板放回原位置，移除预览面板
-    private void RevertPreview()
+    // 拆除预览布局：将原面板放回原位置，移除临时分屏容器；keepPane=true 时保留占位面板实例供复用或退场动画
+    private void TearDownPreviewLayout(bool keepPane)
     {
-        if (!_previewActive) return;
-        _previewActive = false;
         var panel = _previewPanel;
         var parent = _previewParent;
         var leafVisual = _previewLeaf?.Visual;
         var previewPane = _previewPane;
+        int origRow = _previewOrigRow;
+        int origCol = _previewOrigCol;
+        int origRowSpan = _previewOrigRowSpan;
+        int origColSpan = _previewOrigColSpan;
+        int origIndex = _previewIndex;
+        _previewActive = false;
         _previewPanel = null;
         _previewParent = null;
-        _previewPane = null;
         _previewLeaf = null;
         _previewSide = SnapSide.None;
 
@@ -589,27 +631,63 @@ public sealed partial class MainWindow
             try
             {
                 panel.Children.Remove(leafVisual);
-                if (previewPane != null) panel.Children.Remove(previewPane.Root);
-                Grid.SetRow(leafVisual, _previewOrigRow);
-                Grid.SetColumn(leafVisual, _previewOrigCol);
-                Grid.SetRowSpan(leafVisual, _previewOrigRowSpan);
-                Grid.SetColumnSpan(leafVisual, _previewOrigColSpan);
+                if (previewPane?.Root != null) panel.Children.Remove(previewPane.Root);
+                Grid.SetRow(leafVisual, origRow);
+                Grid.SetColumn(leafVisual, origCol);
+                Grid.SetRowSpan(leafVisual, origRowSpan);
+                Grid.SetColumnSpan(leafVisual, origColSpan);
                 int cur = parent.Children.IndexOf(panel);
                 if (cur >= 0) parent.Children.RemoveAt(cur);
-                int insertAt = Math.Clamp(_previewIndex, 0, parent.Children.Count);
+                int insertAt = Math.Clamp(origIndex, 0, parent.Children.Count);
                 parent.Children.Insert(insertAt, leafVisual);
             }
             catch
             {
             }
         }
-        previewPane?.Dispose();
+        if (!keepPane)
+        {
+            previewPane?.Dispose();
+            if (ReferenceEquals(_previewPane, previewPane)) _previewPane = null;
+        }
+    }
+
+    // 撤销预览并播放收场动画：原面板从半边位置回满，占位面板缩回 ghostTarget（为空时原地缩小淡出）
+    private void DismissPreview(bool animate, Rect? ghostTarget)
+    {
+        if (!_previewActive && _previewPane == null) return;
+        Dictionary<FrameworkElement, Rect> snap = null;
+        if (animate) snap = SnapshotSplitVisuals();
+        CancelSplitAnim();
+        PaneView pane = _previewPane;
+        TearDownPreviewLayout(keepPane: true);
+        _previewPane = null;
+        if (pane == null)
+        {
+            if (animate && snap != null)
+            {
+                SplitHost.UpdateLayout();
+                var onlyLeaves = BuildSplitLayoutEntries(snap, null);
+                StartSplitAnim(onlyLeaves, true, SplitAnimExitMs);
+            }
+            return;
+        }
+        if (!animate)
+        {
+            pane.Dispose();
+            return;
+        }
+        SplitHost.UpdateLayout();
+        var entries = BuildSplitLayoutEntries(snap, null);
+        AddSplitRetireEntry(entries, pane, snap, ghostTarget);
+        StartSplitAnim(entries, true, SplitAnimExitMs);
     }
 
     // 确认预览：加号页原地变为新建页，完整面板保留在分屏布局中
     private bool CommitPreview()
     {
         if (!_previewActive || _previewPane == null) return false;
+        CancelSplitAnim();
         var pane = _previewPane;
         // 先完成状态提交，避免后续 UI 更新异常导致分屏模式无法退出
         _previewActive = false;
@@ -634,14 +712,9 @@ public sealed partial class MainWindow
     private void ShowGhostNearCursor(double wx, double wy, double winW, double winH)
     {
         // 以主窗口中心为参照，浮层出现在光标的对角方向
-        double gx;
-        double gy;
-        if (wx < winW / 2) gx = wx + SplitGhostGap;
-        else gx = wx - SplitGhostGap - SplitGhostWidth;
-        if (wy > winH / 2) gy = wy - SplitGhostGap - SplitGhostHeight;
-        else gy = wy + SplitGhostGap;
-        SplitGhostPopup.HorizontalOffset = gx;
-        SplitGhostPopup.VerticalOffset = gy;
+        Rect g = ComputeGhostRect(wx, wy, winW, winH);
+        SplitGhostPopup.HorizontalOffset = g.X;
+        SplitGhostPopup.VerticalOffset = g.Y;
         if (!SplitGhostPopup.IsOpen) SplitGhostPopup.IsOpen = true;
     }
 
