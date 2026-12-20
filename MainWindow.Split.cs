@@ -50,6 +50,7 @@ public sealed partial class MainWindow
     private readonly Dictionary<FrameworkElement, SplitLeaf> _splitLeaves = new();
     private bool _splitInitialized;
     private bool _splitButtonPressed;
+    private bool _splitButtonReentryBlocked;
     private bool _splitClickHandled;
     private bool _splitPrevLeft;
     private bool _splitPrevRight;
@@ -198,6 +199,12 @@ public sealed partial class MainWindow
 
     private void SplitButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_splitMode) return;
+        if (_splitButtonReentryBlocked)
+        {
+            _splitButtonReentryBlocked = false;
+            return;
+        }
         if (sender is Button btn)
         {
             var source = _tabs.Find(t => ReferenceEquals(t.SplitButton, btn));
@@ -206,8 +213,7 @@ public sealed partial class MainWindow
                 Tabs.SelectedItem = source.Item;
             }
         }
-        if (_splitMode) ExitSplitMode();
-        else EnterSplitMode();
+        EnterSplitMode();
     }
 
     private void EnterSplitMode()
@@ -227,6 +233,7 @@ public sealed partial class MainWindow
             _splitTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
             _splitTimer.Tick += (_, _) => UpdateSplitPointer();
         }
+        _splitButtonReentryBlocked = false;
         _splitTimer.Start();
         BeginGhostAppear();
         UpdateSplitPointer();
@@ -763,9 +770,14 @@ public sealed partial class MainWindow
         bool wasOverlayClick = _splitClickHandled;
         _splitButtonPressed = false;
         _splitClickHandled = false;
-        if (!_splitMode) return;
-        if (wasSplitButton || wasOverlayClick) return;
-        // 点击主内容区之外（如标题栏/状态栏）时取消分屏
+        if (!_splitMode)
+        {
+            _splitButtonReentryBlocked = false;
+            return;
+        }
+        if (wasOverlayClick) return;
+        // 点击分屏按钮同样走全局退出逻辑，并阻止随后的 Click 再次进入分屏
+        if (wasSplitButton) _splitButtonReentryBlocked = true;
         ExitSplitMode();
     }
 
