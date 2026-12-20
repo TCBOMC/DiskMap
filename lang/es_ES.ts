@@ -56,6 +56,7 @@
     <message><source>命令行用法（同一可执行文件）：</source><translation>Uso de línea de comandos (mismo ejecutable):</translation></message>
     <message><source>双击文件夹方块放大查看；右键方块打开资源管理器或复制路径。</source><translation>Doble clic en una casilla de carpeta para ampliar; clic derecho abre el Explorador o copia la ruta.</translation></message>
     <message><source>后退</source><translation>Atrás</translation></message>
+    <message><source>前进</source><translation>Adelante</translation></message>
     <message><source>上一级文件夹</source><translation>Carpeta superior</translation></message>
     <message><source>返回扫描根目录</source><translation>Volver a la raíz del escaneo</translation></message>
     <message><source>输入或选择要扫描的磁盘 / 文件夹路径</source><translation>Escriba o seleccione una unidad / ruta de carpeta para escanear</translation></message>

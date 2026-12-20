@@ -56,6 +56,7 @@
     <message><source>命令行用法（同一可执行文件）：</source><translation>Utilisation en ligne de commande (même exécutable) :</translation></message>
     <message><source>双击文件夹方块放大查看；右键方块打开资源管理器或复制路径。</source><translation>Double-cliquez sur une tuile de dossier pour zoomer ; clic droit pour ouvrir l’Explorateur ou copier le chemin.</translation></message>
     <message><source>后退</source><translation>Retour</translation></message>
+    <message><source>前进</source><translation>Avancer</translation></message>
     <message><source>上一级文件夹</source><translation>Dossier parent</translation></message>
     <message><source>返回扫描根目录</source><translation>Retour à la racine d’analyse</translation></message>
     <message><source>输入或选择要扫描的磁盘 / 文件夹路径</source><translation>Saisissez ou sélectionnez un lecteur / dossier à analyser</translation></message>

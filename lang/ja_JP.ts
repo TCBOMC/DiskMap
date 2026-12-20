@@ -56,6 +56,7 @@
     <message><source>命令行用法（同一可执行文件）：</source><translation>コマンドライン用法（同じ実行ファイル）:</translation></message>
     <message><source>双击文件夹方块放大查看；右键方块打开资源管理器或复制路径。</source><translation>フォルダーのタイルをダブルクリックで拡大、右クリックでエクスプローラーを開くかパスをコピー。</translation></message>
     <message><source>后退</source><translation>戻る</translation></message>
+    <message><source>前进</source><translation>進む</translation></message>
     <message><source>上一级文件夹</source><translation>親フォルダー</translation></message>
     <message><source>返回扫描根目录</source><translation>スキャン起点に戻る</translation></message>
     <message><source>输入或选择要扫描的磁盘 / 文件夹路径</source><translation>スキャンするドライブ / フォルダーのパスを入力または選択</translation></message>

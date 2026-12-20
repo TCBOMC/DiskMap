@@ -90,6 +90,7 @@ add('双击文件夹方块放大查看；右键方块打开资源管理器或复
 
 # ---------- 工具栏 ----------
 add('后退', zh_CN='后退', zh_TW='上一页', en_US='Back', de_DE='Zurück', es_ES='Atrás', fr_FR='Retour', ja_JP='戻る', ko_KR='뒤로', ru_RU='Назад')
+add('前进', zh_CN='前进', zh_TW='前進', en_US='Forward', de_DE='Vorwärts', es_ES='Adelante', fr_FR='Avancer', ja_JP='進む', ko_KR='앞으로', ru_RU='Вперёд')
 add('上一级文件夹', zh_CN='上一级文件夹', zh_TW='上層資料夾', en_US='Parent folder', de_DE='Übergeordneter Ordner', es_ES='Carpeta superior', fr_FR='Dossier parent', ja_JP='親フォルダー', ko_KR='상위 폴더', ru_RU='Родительская папка')
 add('返回扫描根目录', zh_CN='返回扫描根目录', zh_TW='返回掃描根目錄', en_US='Back to scan root', de_DE='Zum Scan-Stammverzeichnis', es_ES='Volver a la raíz del escaneo', fr_FR='Retour à la racine d’analyse', ja_JP='スキャン起点に戻る', ko_KR='검사 루트로 이동', ru_RU='К корню сканирования')
 add('输入或选择要扫描的磁盘 / 文件夹路径', zh_CN='输入或选择要扫描的磁盘 / 文件夹路径', zh_TW='輸入或選擇要掃描的磁碟 / 資料夾路徑', en_US='Enter or select a drive / folder path to scan', de_DE='Laufwerk-/Ordnerpfad zum Scannen eingeben oder auswählen', es_ES='Escriba o seleccione una unidad / ruta de carpeta para escanear', fr_FR='Saisissez ou sélectionnez un lecteur / dossier à analyser', ja_JP='スキャンするドライブ / フォルダーのパスを入力または選択', ko_KR='검사할 드라이브 / 폴더 경로를 입력하거나 선택', ru_RU='Введите или выберите диск / папку для сканирования')

@@ -56,6 +56,7 @@
     <message><source>命令行用法（同一可执行文件）：</source><translation>Command line usage (same executable):</translation></message>
     <message><source>双击文件夹方块放大查看；右键方块打开资源管理器或复制路径。</source><translation>Double-click a folder tile to zoom in; right-click a tile to open Explorer or copy its path.</translation></message>
     <message><source>后退</source><translation>Back</translation></message>
+    <message><source>前进</source><translation>Forward</translation></message>
     <message><source>上一级文件夹</source><translation>Parent folder</translation></message>
     <message><source>返回扫描根目录</source><translation>Back to scan root</translation></message>
     <message><source>输入或选择要扫描的磁盘 / 文件夹路径</source><translation>Enter or select a drive / folder path to scan</translation></message>

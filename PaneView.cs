@@ -38,6 +38,7 @@ internal sealed class ScanState
     public bool Scanning;
     public int ViewRoot;
     public readonly List<int> NavBack = new();
+    public readonly List<int> NavForward = new();
     public int SelectedNode = -1;
     // 多选：SelectedNodes 保存全部选中节点（含主选项 SelectedNode），SelectionAnchor 为 Shift 范围选择的锚点
     public readonly HashSet<int> SelectedNodes = new();
@@ -117,6 +118,7 @@ internal sealed class PaneView
 
     // 工具栏控件
     public Button BackButton { get; }
+    public Button ForwardButton { get; }
     public Button UpButton { get; }
     public Button HomeButton { get; }
     public AutoSuggestBox PathBox { get; }
@@ -253,35 +255,40 @@ internal sealed class PaneView
             VerticalAlignment = VerticalAlignment.Center,
         };
         BackButton = MakeButtonGroupItem("\uE72B", 13, L10n.Get("后退"));
+        ForwardButton = MakeButtonGroupItem("\uE72A", 13, L10n.Get("前进"));
         UpButton = MakeButtonGroupItem("\uE74A", 13, L10n.Get("上一级文件夹"));
         HomeButton = MakeButtonGroupItem("\uE80F", 13, L10n.Get("返回扫描根目录"));
         BackButton.Click += (_, _) => GoBack();
+        ForwardButton.Click += (_, _) => GoForward();
         UpButton.Click += (_, _) => GoUp();
         HomeButton.Click += (_, _) => { if (State.View != null && State.ViewRoot != 0) NavigateTo(0, true); };
 
-        // 左上角导航按钮组（后退 / 上一级 / Home）：外框沿用普通按钮样式，
+        // 左上角导航按钮组（后退 / 前进 / 上一级 / Home）：外框沿用普通按钮样式，
         // 宽度 = 高度 × 按钮数量，内部按钮等宽平分、无边框、紧贴相邻
         if (_host.RootResources["ButtonGroupItemStyle"] is Style navItemStyle)
         {
             BackButton.Style = navItemStyle;
+            ForwardButton.Style = navItemStyle;
             UpButton.Style = navItemStyle;
             HomeButton.Style = navItemStyle;
         }
         _navGroup = new Border
         {
             Height = 32,
-            Width = 32 * 3,
+            Width = 32 * 4,
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
         };
         if (_host.RootResources["ButtonGroupOuterStyle"] is Style navOuterStyle) _navGroup.Style = navOuterStyle;
         _navGroupItems = new Grid();
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < 4; i++)
             _navGroupItems.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         Grid.SetColumn(BackButton, 0);
-        Grid.SetColumn(UpButton, 1);
-        Grid.SetColumn(HomeButton, 2);
+        Grid.SetColumn(ForwardButton, 1);
+        Grid.SetColumn(UpButton, 2);
+        Grid.SetColumn(HomeButton, 3);
         _navGroupItems.Children.Add(BackButton);
+        _navGroupItems.Children.Add(ForwardButton);
         _navGroupItems.Children.Add(UpButton);
         _navGroupItems.Children.Add(HomeButton);
         _navGroup.Child = _navGroupItems;
@@ -1014,6 +1021,7 @@ internal sealed class PaneView
         {
             State.ViewRoot = 0;
             State.NavBack.Clear();
+            State.NavForward.Clear();
         }
         PruneSelection();
         RebuildLayout();
@@ -1073,6 +1081,7 @@ internal sealed class PaneView
         State.View.BeginLive(State.Live, State.Filter, 1024);
         State.ViewRoot = 0;
         State.NavBack.Clear();
+        State.NavForward.Clear();
         ClearSelection();
         _hoverBoxIndex = -1;
         _pointerInCanvas = false;
@@ -1122,6 +1131,7 @@ internal sealed class PaneView
         _layout.Boxes.Clear();
         State.ViewRoot = 0;
         State.NavBack.Clear();
+        State.NavForward.Clear();
         ClearSelection();
         _hoverBoxIndex = -1;
         _pointerInCanvas = false;
@@ -1134,6 +1144,7 @@ internal sealed class PaneView
     {
         if (_disposed) return;
         ToolTipService.SetToolTip(BackButton, L10n.Get("后退"));
+        ToolTipService.SetToolTip(ForwardButton, L10n.Get("前进"));
         ToolTipService.SetToolTip(UpButton, L10n.Get("上一级文件夹"));
         ToolTipService.SetToolTip(HomeButton, L10n.Get("返回扫描根目录"));
         PathBox.PlaceholderText = L10n.Get("输入或选择要扫描的磁盘 / 文件夹路径");
@@ -1205,6 +1216,7 @@ internal sealed class PaneView
             State.SetStatus("正在扫描 {0} ...", root);
             State.SetStatusRight("");
             BackButton.IsEnabled = false;
+            ForwardButton.IsEnabled = false;
             UpButton.IsEnabled = false;
             HomeButton.IsEnabled = false;
             Canvas.Invalidate();
@@ -1332,6 +1344,7 @@ internal sealed class PaneView
                         {
                             State.ViewRoot = 0;
                             State.NavBack.Clear();
+                            State.NavForward.Clear();
                         }
                         PruneSelection();
                         RebuildLayout();
@@ -1416,6 +1429,7 @@ internal sealed class PaneView
                 SetSingleSelection(mapped, invalidate: false);
         }
         State.NavBack.Clear();
+        State.NavForward.Clear();
         State.SetStatusComputed();
         State.LatestStatus = ComputeStatusAfterScan();
         _host.NotifyPaneTitle(this);
@@ -1450,6 +1464,7 @@ internal sealed class PaneView
         State.Watch = null;
         State.ViewRoot = 0;
         State.NavBack.Clear();
+        State.NavForward.Clear();
         ClearSelection();
         State.Filter = FilterSpec.Empty;
         State.WallMs = 0;
@@ -1697,6 +1712,7 @@ internal sealed class PaneView
         {
             State.ViewRoot = newRoot;
             State.NavBack.Clear();
+            State.NavForward.Clear();
         }
         ClearSelection();
         if (selPaths != null)
@@ -1721,7 +1737,11 @@ internal sealed class PaneView
     {
         if (State.View == null || node < 0 || node >= State.View.Count) return;
         if (node == State.ViewRoot) return;
-        if (pushBack) State.NavBack.Add(State.ViewRoot);
+        if (pushBack)
+        {
+            State.NavBack.Add(State.ViewRoot);
+            State.NavForward.Clear();
+        }
         State.ViewRoot = node;
         ClearSelection();
         HideHoverTip();
@@ -1737,7 +1757,24 @@ internal sealed class PaneView
         int prev = State.NavBack[^1];
         State.NavBack.RemoveAt(State.NavBack.Count - 1);
         if (prev < 0 || prev >= State.View.Count) return;
+        State.NavForward.Add(State.ViewRoot);
         State.ViewRoot = prev;
+        ClearSelection();
+        HideHoverTip();
+        RebuildLayout();
+        UpdateNavButtons();
+        UpdateStatusRightView();
+        _host.NotifyPaneStatus(this);
+    }
+
+    private void GoForward()
+    {
+        if (State.NavForward.Count == 0 || State.View == null) return;
+        int next = State.NavForward[^1];
+        State.NavForward.RemoveAt(State.NavForward.Count - 1);
+        if (next < 0 || next >= State.View.Count) return;
+        State.NavBack.Add(State.ViewRoot);
+        State.ViewRoot = next;
         ClearSelection();
         HideHoverTip();
         RebuildLayout();
@@ -1757,6 +1794,7 @@ internal sealed class PaneView
     {
         bool hasData = State.View != null && State.View.Count > 0;
         BackButton.IsEnabled = hasData && State.NavBack.Count > 0;
+        ForwardButton.IsEnabled = hasData && State.NavForward.Count > 0;
         UpButton.IsEnabled = hasData && State.ViewRoot != 0;
         HomeButton.IsEnabled = hasData && State.ViewRoot != 0;
     }
