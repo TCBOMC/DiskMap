@@ -9,7 +9,7 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <RootNamespace>DiskMap</RootNamespace>
     <AssemblyName>DiskMap</AssemblyName>
-    <Version>1.1.5</Version>
+    <Version>1.1.6</Version>
     <StartupObject>DiskMap.AppEntry</StartupObject>
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
     <UseWinUI>true</UseWinUI>
