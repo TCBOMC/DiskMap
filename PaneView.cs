@@ -155,7 +155,7 @@ internal sealed class PaneView
     private int _hoverTipNode = -1;
     private double _hoverTipHeight;
     // 缩放动画：进入文件夹时从旧视图中该文件夹的方框放大铺满视口，退出时缩回父视图中的方框
-    private const double ZoomAnimMs = 230;
+    private const double ZoomAnimMs = 250;
     private enum ZoomMode { None, In, Out, Fade }
     private DispatcherTimer _zoomTimer;
     private readonly Stopwatch _zoomWatch = new();
@@ -2200,6 +2200,31 @@ internal sealed class PaneView
         StopZoomAnimation();
     }
 
+    // Windows Fluent 运动基线：进入 fast out / slow in (0,0,0,1)，退出 slow out / fast in (1,0,1,1)
+    private static double ZoomEaseIn(double p)
+    {
+        return CubicBezierEase(p, 0.0, 0.0, 0.0, 1.0);
+    }
+
+    private static double ZoomEaseOut(double p)
+    {
+        return CubicBezierEase(p, 1.0, 0.0, 1.0, 1.0);
+    }
+
+    private static double CubicBezierEase(double x, double x1, double y1, double x2, double y2)
+    {
+        if (x <= 0) return 0;
+        if (x >= 1) return 1;
+        double lo = 0, hi = 1, s = x;
+        for (int i = 0; i < 24; i++)
+        {
+            s = (lo + hi) * 0.5;
+            double bx = 3 * (1 - s) * (1 - s) * s * x1 + 3 * (1 - s) * s * s * x2 + s * s * s;
+            if (bx < x) lo = s; else hi = s;
+        }
+        return 3 * (1 - s) * (1 - s) * s * y1 + 3 * (1 - s) * s * s * y2 + s * s * s;
+    }
+
     private static Rect LerpRect(Rect a, Rect b, double t)
     {
         double x = a.X + (b.X - a.X) * t;
@@ -2231,7 +2256,7 @@ internal sealed class PaneView
     private void DrawZoomFrame(CanvasDrawingSession ds, TreemapPalette pal, List<TreemapBox> boxes)
     {
         double p = Math.Clamp(_zoomWatch.Elapsed.TotalMilliseconds / ZoomAnimMs, 0, 1);
-        double ease = 1 - Math.Pow(1 - p, 3);
+        double ease = _zoomMode == ZoomMode.Out ? ZoomEaseOut(p) : ZoomEaseIn(p);
         Rect newViewport = new Rect(0, 0, _layoutW, _layoutH);
         if (_zoomMode == ZoomMode.In)
         {
@@ -2258,7 +2283,7 @@ internal sealed class PaneView
                 }
             }
             Rect cur = LerpRect(_zoomOldViewport, _zoomAnchor, ease);
-            byte oldAlpha = ease > 0.88 ? (byte)Math.Round(255 * Math.Max(0, (1 - ease) / 0.12)) : (byte)255;
+            byte oldAlpha = p > 0.85 ? (byte)Math.Round(255 * Math.Max(0, (1 - p) / 0.15)) : (byte)255;
             DrawOldZoomBoxes(ds, pal, cur, oldAlpha, true);
             return;
         }
