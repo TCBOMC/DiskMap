@@ -24,6 +24,13 @@ public sealed partial class MainWindow
         public double FromOpacity = 1;
         public double ToOpacity = 1;
         public bool Detached;
+        public bool TopHosted;
+        public Panel TopOrigParent;
+        public int TopOrigIndex;
+        public int TopGridRow;
+        public int TopGridCol;
+        public int TopGridRowSpan;
+        public int TopGridColSpan;
         public double OrigWidth;
         public double OrigHeight;
         public HorizontalAlignment OrigH;
@@ -39,6 +46,39 @@ public sealed partial class MainWindow
     private readonly Stopwatch _splitAnimWatch = new();
     private double _splitAnimMs = SplitAnimMoveMs;
     private bool _splitAnimExitEase;
+    private readonly List<(FrameworkElement Element, int Z)> _splitZOrderSaved = new();
+
+    private void SplitElevatePreviewPane()
+    {
+        SplitRestoreZOrder();
+        DependencyObject node = _previewPane?.Root;
+        int z = 100000;
+        while (node is FrameworkElement fe)
+        {
+            if (ReferenceEquals(fe, _active?.Root) || ReferenceEquals(fe, SplitRoot) || ReferenceEquals(fe, SplitHost)) break;
+            if (fe.Parent is not Panel parent) break;
+            _splitZOrderSaved.Add((fe, Canvas.GetZIndex(fe)));
+            Canvas.SetZIndex(fe, z++);
+            node = parent;
+        }
+    }
+
+    private void SplitRestoreZOrder()
+    {
+        if (_splitZOrderSaved.Count == 0) return;
+        for (int i = _splitZOrderSaved.Count - 1; i >= 0; i--)
+        {
+            var (element, z) = _splitZOrderSaved[i];
+            try
+            {
+                Canvas.SetZIndex(element, z);
+            }
+            catch
+            {
+            }
+        }
+        _splitZOrderSaved.Clear();
+    }
 
     private static double SplitEaseIn(double p)
     {
@@ -83,7 +123,7 @@ public sealed partial class MainWindow
         if (e.Visual == null) return;
         Rect cur = SplitLerpRect(e.From, e.To, ease);
         if (e.ClipGeo != null) e.ClipGeo.Rect = new Rect(0, 0, cur.Width, cur.Height);
-        if (e.Detached)
+        if (e.Detached || e.TopHosted)
         {
             e.Visual.Width = cur.Width;
             e.Visual.Height = cur.Height;
@@ -107,6 +147,8 @@ public sealed partial class MainWindow
     {
         CancelSplitAnim();
         if (entries == null || entries.Count == 0) return;
+        // 占位面板的过渡动画置顶，避免从鼠标位置飞入或换位时被相邻容器遮挡
+        if (_previewActive && _previewPane != null) SplitElevatePreviewPane();
         _splitAnimExitEase = exitEase;
         _splitAnimMs = ms;
         _splitAnimWatch.Restart();
@@ -117,7 +159,36 @@ public sealed partial class MainWindow
             e.OrigClip = e.Visual.Clip;
             e.ClipGeo = new RectangleGeometry { Rect = new Rect(0, 0, e.From.Width, e.From.Height) };
             e.Visual.Clip = e.ClipGeo;
-            if (!e.Detached)
+            bool top = !e.Detached && _previewPane != null && ReferenceEquals(e.Pane, _previewPane);
+            if (top)
+            {
+                // 占位面板过渡期间挂到最上层浮动 Canvas 逐帧定位，保证不被任何已有容器遮挡
+                e.TopHosted = true;
+                e.OrigWidth = e.Visual.Width;
+                e.OrigHeight = e.Visual.Height;
+                e.OrigH = e.Visual.HorizontalAlignment;
+                e.OrigV = e.Visual.VerticalAlignment;
+                if (e.Visual.Parent is Panel oldParent)
+                {
+                    e.TopOrigParent = oldParent;
+                    e.TopOrigIndex = oldParent.Children.IndexOf(e.Visual);
+                    e.TopGridRow = Grid.GetRow(e.Visual);
+                    e.TopGridCol = Grid.GetColumn(e.Visual);
+                    e.TopGridRowSpan = Grid.GetRowSpan(e.Visual);
+                    e.TopGridColSpan = Grid.GetColumnSpan(e.Visual);
+                    oldParent.Children.Remove(e.Visual);
+                }
+                e.Visual.HorizontalAlignment = HorizontalAlignment.Left;
+                e.Visual.VerticalAlignment = VerticalAlignment.Top;
+                e.Visual.RenderTransform = null;
+                e.Visual.Opacity = 1;
+                SplitFloatLayer.Children.Add(e.Visual);
+                Canvas.SetLeft(e.Visual, e.From.X);
+                Canvas.SetTop(e.Visual, e.From.Y);
+                e.Visual.Width = e.From.Width;
+                e.Visual.Height = e.From.Height;
+            }
+            else if (!e.Detached)
             {
                 e.OrigWidth = e.Visual.Width;
                 e.OrigHeight = e.Visual.Height;
@@ -163,6 +234,19 @@ public sealed partial class MainWindow
             e.Completed?.Invoke();
             return;
         }
+        if (e.TopHosted && e.Visual != null)
+        {
+            SplitFloatLayer.Children.Remove(e.Visual);
+            Grid.SetRow(e.Visual, e.TopGridRow);
+            Grid.SetColumn(e.Visual, e.TopGridCol);
+            Grid.SetRowSpan(e.Visual, e.TopGridRowSpan);
+            Grid.SetColumnSpan(e.Visual, e.TopGridColSpan);
+            if (e.TopOrigParent != null)
+            {
+                int idx = Math.Clamp(e.TopOrigIndex, 0, e.TopOrigParent.Children.Count);
+                e.TopOrigParent.Children.Insert(idx, e.Visual);
+            }
+        }
         if (e.Visual != null)
         {
             e.Visual.RenderTransform = null;
@@ -179,6 +263,7 @@ public sealed partial class MainWindow
     private void CompleteSplitAnim()
     {
         _splitAnimTimer?.Stop();
+        SplitRestoreZOrder();
         if (_splitAnimEntries.Count == 0) return;
         var list = new List<SplitAnimEntry>(_splitAnimEntries);
         _splitAnimEntries.Clear();
@@ -188,6 +273,7 @@ public sealed partial class MainWindow
     private void CancelSplitAnim()
     {
         _splitAnimTimer?.Stop();
+        SplitRestoreZOrder();
         if (_splitAnimEntries.Count == 0) return;
         var list = new List<SplitAnimEntry>(_splitAnimEntries);
         _splitAnimEntries.Clear();
