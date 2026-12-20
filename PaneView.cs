@@ -152,6 +152,8 @@ internal sealed class PaneView
     private float _layoutH;
     // 分屏布局过渡期间：面板实际宽高逐帧变化（工具栏实时重排），内容区暂不重算树图布局，只把旧布局按新尺寸缩放绘制
     private bool _splitScaleHold;
+    private readonly Stopwatch _splitRefreshWatch = new();
+    private bool _splitRefreshDue;
     private int _hoverBoxIndex = -1;
     private Point _hoverPos;
     private bool _pointerInCanvas;
@@ -839,10 +841,12 @@ internal sealed class PaneView
         _emptyState.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>分屏布局动画开始：暂停内容区树图重排，保留当前布局用于整块缩放绘制。</summary>
+    /// <summary>分屏布局动画开始：内容区树图按设置里的实时刷新率逐次重排，两次重排之间把现有布局缩放到当前尺寸绘制。</summary>
     public void BeginSplitScaleHold()
     {
         _splitScaleHold = true;
+        _splitRefreshDue = true;
+        _splitRefreshWatch.Restart();
         _resizeTimer.Stop();
     }
 
@@ -1984,18 +1988,35 @@ internal sealed class PaneView
         if (State.View == null) return;
         if (_splitScaleHold)
         {
-            float lw = _layoutW;
-            float lh = _layoutH;
-            var heldBoxes = _layout.Boxes;
-            if (lw < 8f || lh < 8f || w < 8f || h < 8f || heldBoxes.Count == 0) return;
-            EnsureFormats();
-            ds.Transform = Matrix3x2.CreateScale(w / lw, h / lh);
-            for (int i = 0; i < heldBoxes.Count; i++)
+            double intervalMs = 1000.0 / Math.Max(1, _host.RefreshFps);
+            bool due = _splitRefreshDue || _splitRefreshWatch.Elapsed.TotalMilliseconds >= intervalMs;
+            bool mismatch = w >= 8f && h >= 8f && (Math.Abs(w - _layoutW) > 0.5f || Math.Abs(h - _layoutH) > 0.5f);
+            if (due && mismatch)
             {
-                DrawBox(ds, heldBoxes[i], pal);
+                _freeBytes = FreeSpaceApplicable ? GetFreeBytes() : 0;
+                _layout.Build(State.View, State.ViewRoot, w, h, _freeBytes);
+                _layoutW = w;
+                _layoutH = h;
+                _hoverBoxIndex = -1;
+                _splitRefreshDue = false;
+                _splitRefreshWatch.Restart();
+                mismatch = false;
             }
-            ds.Transform = Matrix3x2.Identity;
-            return;
+            if (mismatch)
+            {
+                float lw = _layoutW;
+                float lh = _layoutH;
+                var heldBoxes = _layout.Boxes;
+                if (lw < 8f || lh < 8f || heldBoxes.Count == 0) return;
+                EnsureFormats();
+                ds.Transform = Matrix3x2.CreateScale(w / lw, h / lh);
+                for (int i = 0; i < heldBoxes.Count; i++)
+                {
+                    DrawBox(ds, heldBoxes[i], pal);
+                }
+                ds.Transform = Matrix3x2.Identity;
+                return;
+            }
         }
         // 画布尺寸与布局尺寸不一致（分屏/缩放过程中）时立即按当前尺寸重建，避免旧尺寸的布局出现空隙或溢出
         if (w >= 8f && h >= 8f && (Math.Abs(w - _layoutW) > 0.5f || Math.Abs(h - _layoutH) > 0.5f))
