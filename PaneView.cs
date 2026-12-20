@@ -155,7 +155,8 @@ internal sealed class PaneView
     private int _hoverTipNode = -1;
     private double _hoverTipHeight;
     // 缩放动画：进入文件夹时从旧视图中该文件夹的方框放大铺满视口，退出时缩回父视图中的方框
-    private const double ZoomAnimMs = 250;
+    private const double ZoomAnimInMs = 280;
+    private const double ZoomAnimOutMs = 200;
     private enum ZoomMode { None, In, Out, Fade }
     private DispatcherTimer _zoomTimer;
     private readonly Stopwatch _zoomWatch = new();
@@ -2174,7 +2175,7 @@ internal sealed class PaneView
                     _zoomTimer.Stop();
                     return;
                 }
-                if (_zoomWatch.Elapsed.TotalMilliseconds >= ZoomAnimMs)
+                if (_zoomWatch.Elapsed.TotalMilliseconds >= ZoomDurationMs)
                 {
                     StopZoomAnimation();
                 }
@@ -2200,15 +2201,17 @@ internal sealed class PaneView
         StopZoomAnimation();
     }
 
-    // Windows Fluent 运动基线：进入 fast out / slow in (0,0,0,1)，退出 slow out / fast in (1,0,1,1)
+    private double ZoomDurationMs => _zoomMode == ZoomMode.Out ? ZoomAnimOutMs : ZoomAnimInMs;
+
+    // Android Material 3 Emphasized：进入 decelerate (0.05,0.7,0.1,1)，退出 accelerate (0.3,0,0.8,0.15)
     private static double ZoomEaseIn(double p)
     {
-        return CubicBezierEase(p, 0.0, 0.0, 0.0, 1.0);
+        return CubicBezierEase(p, 0.05, 0.7, 0.1, 1.0);
     }
 
     private static double ZoomEaseOut(double p)
     {
-        return CubicBezierEase(p, 1.0, 0.0, 1.0, 1.0);
+        return CubicBezierEase(p, 0.3, 0.0, 0.8, 0.15);
     }
 
     private static double CubicBezierEase(double x, double x1, double y1, double x2, double y2)
@@ -2255,7 +2258,7 @@ internal sealed class PaneView
 
     private void DrawZoomFrame(CanvasDrawingSession ds, TreemapPalette pal, List<TreemapBox> boxes)
     {
-        double p = Math.Clamp(_zoomWatch.Elapsed.TotalMilliseconds / ZoomAnimMs, 0, 1);
+        double p = Math.Clamp(_zoomWatch.Elapsed.TotalMilliseconds / ZoomDurationMs, 0, 1);
         double ease = _zoomMode == ZoomMode.Out ? ZoomEaseOut(p) : ZoomEaseIn(p);
         Rect newViewport = new Rect(0, 0, _layoutW, _layoutH);
         if (_zoomMode == ZoomMode.In)
