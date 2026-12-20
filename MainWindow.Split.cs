@@ -130,6 +130,14 @@ public sealed partial class MainWindow
         }
         if (ReferenceEquals(ws, _active) && _previewActive) DismissPreview(false, null);
 
+        bool animate = ReferenceEquals(ws, _active) && pane.Root != null;
+        Dictionary<FrameworkElement, Rect> snap = null;
+        if (animate)
+        {
+            snap = SnapshotSplitVisuals();
+            CancelSplitAnim();
+        }
+
         FrameworkElement visual = pane.Root;
         if (visual.Parent is Grid splitPanel && splitPanel.Children.Count >= 2)
         {
@@ -190,12 +198,23 @@ public sealed partial class MainWindow
         {
             ws.ActivePane = ws.Panes[0];
         }
-        pane.Dispose();
         if (ReferenceEquals(ws, _active))
         {
             RebuildSplitLeaves();
             RefreshTabHeader(ws);
             NotifyPaneStatus(ws.ActivePane);
+        }
+        if (animate && snap != null)
+        {
+            // 关闭面板缩回淡出，兄弟面板从旧区域平滑补满腾出的位置
+            SplitHost.UpdateLayout();
+            var entries = BuildSplitLayoutEntries(snap, null);
+            AddSplitRetireEntry(entries, pane, snap, null);
+            StartSplitAnim(entries, false, SplitAnimMoveMs);
+        }
+        else
+        {
+            pane.Dispose();
         }
     }
 
