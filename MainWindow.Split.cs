@@ -51,6 +51,8 @@ public sealed partial class MainWindow
     private bool _splitInitialized;
     private bool _splitButtonPressed;
     private bool _splitButtonReentryBlocked;
+    private const double SplitButtonCooldownMs = 350;
+    private long _splitButtonCooldownUntil;
     private bool _splitClickHandled;
     private bool _splitPrevLeft;
     private bool _splitPrevRight;
@@ -197,8 +199,19 @@ public sealed partial class MainWindow
         }
     }
 
+    private bool SplitButtonInCooldown()
+    {
+        return Environment.TickCount64 < _splitButtonCooldownUntil;
+    }
+
+    private void StartSplitButtonCooldown()
+    {
+        _splitButtonCooldownUntil = Environment.TickCount64 + (long)SplitButtonCooldownMs;
+    }
+
     private void SplitButton_Click(object sender, RoutedEventArgs e)
     {
+        if (SplitButtonInCooldown()) return;
         if (_splitMode) return;
         if (_splitButtonReentryBlocked)
         {
@@ -219,6 +232,7 @@ public sealed partial class MainWindow
     private void EnterSplitMode()
     {
         if (_splitMode) return;
+        StartSplitButtonCooldown();
         InitSplitHost();
         RebuildSplitLeaves();
         _splitMode = true;
@@ -242,6 +256,7 @@ public sealed partial class MainWindow
     private void ExitSplitMode()
     {
         if (!_splitMode) return;
+        StartSplitButtonCooldown();
         DismissPreview(true, null);
         _splitMode = false;
         _splitTimer?.Stop();
@@ -776,8 +791,12 @@ public sealed partial class MainWindow
             return;
         }
         if (wasOverlayClick) return;
+        if (wasSplitButton)
+        {
+            if (SplitButtonInCooldown()) return;
+            _splitButtonReentryBlocked = true;
+        }
         // 点击分屏按钮同样走全局退出逻辑，并阻止随后的 Click 再次进入分屏
-        if (wasSplitButton) _splitButtonReentryBlocked = true;
         ExitSplitMode();
     }
 
