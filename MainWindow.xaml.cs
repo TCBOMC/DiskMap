@@ -727,6 +727,28 @@ public sealed partial class MainWindow : Window
 
     // ==================== 设置菜单 ====================
 
+    // 设置菜单所有项统一使用去掉打勾列的样式：勾与图标共用图标列，文字左距 28px，所有行文字对齐
+    private ToggleMenuFlyoutItem NewSettingsToggleItem(string text, object tag = null)
+    {
+        var item = new ToggleMenuFlyoutItem { Text = text, Tag = tag };
+        if (RootResources["SettingsToggleMenuFlyoutItemStyle"] is Style s) item.Style = s;
+        return item;
+    }
+
+    private MenuFlyoutSubItem NewSettingsSubItem(string text)
+    {
+        var sub = new MenuFlyoutSubItem { Text = text };
+        if (RootResources["SettingsMenuFlyoutSubItemStyle"] is Style s) sub.Style = s;
+        return sub;
+    }
+
+    private MenuFlyoutItem NewSettingsMenuItem(string text)
+    {
+        var item = new MenuFlyoutItem { Text = text };
+        if (RootResources["SettingsMenuFlyoutItemStyle"] is Style s) item.Style = s;
+        return item;
+    }
+
     private void BuildSettingsMenu()
     {
         _threadItems.Clear();
@@ -736,52 +758,40 @@ public sealed partial class MainWindow : Window
         _languageItems.Clear();
         _settingsMenu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
 
-        var threadSub = new MenuFlyoutSubItem { Text = L10n.Get("扫描线程") };
+        var threadSub = NewSettingsSubItem(L10n.Get("扫描线程"));
         foreach (int t in new[] { 0, 4, 8, 16, 32 })
         {
-            var item = new ToggleMenuFlyoutItem { Text = t == 0 ? L10n.Get("自动") : L10n.Fmt("{0} 线程", t), Tag = t };
+            var item = NewSettingsToggleItem(t == 0 ? L10n.Get("自动") : L10n.Fmt("{0} 线程", t), t);
             item.Click += ThreadItem_Click;
             _threadItems[t] = item;
             threadSub.Items.Add(item);
         }
         _settingsMenu.Items.Add(threadSub);
 
-        var fpsSub = new MenuFlyoutSubItem { Text = L10n.Get("实时刷新率") };
+        var fpsSub = NewSettingsSubItem(L10n.Get("实时刷新率"));
         foreach (int fps in new[] { 1, 5, 10, 15, 20, 30, 60 })
         {
-            var item = new ToggleMenuFlyoutItem
-            {
-                Text = fps == 10 ? L10n.Get("10 fps（默认）") : L10n.Fmt("{0} fps", fps),
-                Tag = fps,
-            };
+            var item = NewSettingsToggleItem(fps == 10 ? L10n.Get("10 fps（默认）") : L10n.Fmt("{0} fps", fps), fps);
             item.Click += FpsItem_Click;
             _fpsItems[fps] = item;
             fpsSub.Items.Add(item);
         }
         _settingsMenu.Items.Add(fpsSub);
 
-        var themeSub = new MenuFlyoutSubItem { Text = L10n.Get("外观主题") };
+        var themeSub = NewSettingsSubItem(L10n.Get("外观主题"));
         foreach (int th in new[] { 0, 1, 2 })
         {
-            var item = new ToggleMenuFlyoutItem
-            {
-                Text = th == 0 ? L10n.Get("跟随系统") : th == 1 ? L10n.Get("浅色") : L10n.Get("深色"),
-                Tag = th,
-            };
+            var item = NewSettingsToggleItem(th == 0 ? L10n.Get("跟随系统") : th == 1 ? L10n.Get("浅色") : L10n.Get("深色"), th);
             item.Click += ThemeItem_Click;
             _themeItems[th] = item;
             themeSub.Items.Add(item);
         }
         _settingsMenu.Items.Add(themeSub);
 
-        var detailModeSub = new MenuFlyoutSubItem { Text = L10n.Get("详情显示方式") };
+        var detailModeSub = NewSettingsSubItem(L10n.Get("详情显示方式"));
         foreach (int m in new[] { 0, 1 })
         {
-            var item = new ToggleMenuFlyoutItem
-            {
-                Text = m == 0 ? L10n.Get("悬停时显示详情") : L10n.Get("点击时显示详情"),
-                Tag = m,
-            };
+            var item = NewSettingsToggleItem(m == 0 ? L10n.Get("悬停时显示详情") : L10n.Get("点击时显示详情"), m);
             item.Click += DetailModeItem_Click;
             _detailModeItems[m] = item;
             detailModeSub.Items.Add(item);
@@ -789,18 +799,18 @@ public sealed partial class MainWindow : Window
         _settingsMenu.Items.Add(detailModeSub);
         _detailModeSub = detailModeSub;
 
-        _freeSpaceItem = new ToggleMenuFlyoutItem { Text = L10n.Get("显示剩余空间") };
+        _freeSpaceItem = NewSettingsToggleItem(L10n.Get("显示剩余空间"));
         _freeSpaceItem.Click += FreeSpaceItem_Click;
         _settingsMenu.Items.Add(_freeSpaceItem);
 
-        _checkUpdatesItem = new ToggleMenuFlyoutItem { Text = L10n.Get("启动时自动检查更新") };
+        _checkUpdatesItem = NewSettingsToggleItem(L10n.Get("启动时自动检查更新"));
         _checkUpdatesItem.Click += CheckUpdatesItem_Click;
         _settingsMenu.Items.Add(_checkUpdatesItem);
 
-        var langSub = new MenuFlyoutSubItem { Text = L10n.Get("界面语言") };
+        var langSub = NewSettingsSubItem(L10n.Get("界面语言"));
         foreach (var option in LocalizationService.Instance.Languages)
         {
-            var item = new ToggleMenuFlyoutItem { Text = option.DisplayName, Tag = option.Code };
+            var item = NewSettingsToggleItem(option.DisplayName, option.Code);
             item.Click += LanguageItem_Click;
             _languageItems[option.Code] = item;
             langSub.Items.Add(item);
@@ -810,12 +820,12 @@ public sealed partial class MainWindow : Window
 
         _settingsMenu.Items.Add(new MenuFlyoutSeparator());
 
-        var exportItem = new MenuFlyoutItem { Text = L10n.Get("导出当前视图为 TSV...") };
+        var exportItem = NewSettingsMenuItem(L10n.Get("导出当前视图为 TSV..."));
         exportItem.Icon = new FontIcon { Glyph = "\uE74E" };
         exportItem.Click += ExportTsv_Click;
         _settingsMenu.Items.Add(exportItem);
 
-        var aboutItem = new MenuFlyoutItem { Text = L10n.Get("关于 DiskMap") };
+        var aboutItem = NewSettingsMenuItem(L10n.Get("关于 DiskMap"));
         aboutItem.Icon = new FontIcon { Glyph = "\uE946" };
         aboutItem.Click += About_Click;
         _settingsMenu.Items.Add(aboutItem);
@@ -903,7 +913,7 @@ public sealed partial class MainWindow : Window
         foreach (var option in LocalizationService.Instance.Languages)
         {
             if (_languageItems.ContainsKey(option.Code)) continue;
-            var item = new ToggleMenuFlyoutItem { Text = option.DisplayName, Tag = option.Code };
+            var item = NewSettingsToggleItem(option.DisplayName, option.Code);
             item.Click += LanguageItem_Click;
             _languageItems[option.Code] = item;
             int idx = _languageSub.Items.Count > 0 ? 0 : 0;
