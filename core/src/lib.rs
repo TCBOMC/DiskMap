@@ -443,8 +443,57 @@ fn set_below_normal_priority() {
 #[cfg(not(windows))]
 fn set_below_normal_priority() {}
 
-fn worker(sh: Arc<ScanShared>, cluster: u64) {
+#[cfg(windows)]
+fn set_thread_affinity(mask: Option<usize>) {
+    let m = match mask {
+        Some(m) => m,
+        None => return,
+    };
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentThread() -> *mut core::ffi::c_void;
+        fn SetThreadAffinityMask(h: *mut core::ffi::c_void, mask: usize) -> usize;
+    }
+    unsafe { SetThreadAffinityMask(GetCurrentThread(), m); }
+}
+
+#[cfg(not(windows))]
+fn set_thread_affinity(_mask: Option<usize>) {}
+
+// 规划扫描线程数与亲和性：
+// - 自动(threads==0)：使用系统最大线程数的一半（至少 1），避开 GUI 所在物理核心的全部逻辑处理器
+// - 手动：使用指定线程数；只有线程数等于系统最大线程数时不避让，其余都只使用 GUI 核心以外的逻辑处理器
+fn plan_scan_threads(threads: u32, gui_core_mask: u64) -> (usize, Option<usize>) {
+    let max = thread::available_parallelism().map(|n| n.get()).unwrap_or(8);
+    let all: usize = if max == 0 || max > 64 {
+        0
+    } else if max == usize::BITS as usize {
+        usize::MAX
+    } else {
+        (1usize << max) - 1
+    };
+    let mut gui_mask = 0usize;
+    if all != 0 && gui_core_mask != 0 {
+        let m = gui_core_mask as usize;
+        if m & !all == 0 {
+            gui_mask = m;
+        }
+    }
+    let avail = all & !gui_mask;
+    let n_threads = if threads == 0 {
+        let half = (max / 2).max(1);
+        if avail != 0 { half.min(avail.count_ones() as usize) } else { half }
+    } else {
+        threads as usize
+    }
+    .clamp(1, 64);
+    let affinity = if all != 0 && avail != 0 && n_threads < max { Some(avail) } else { None };
+    (n_threads, affinity)
+}
+
+fn worker(sh: Arc<ScanShared>, cluster: u64, affinity: Option<usize>) {
     set_below_normal_priority();
+    set_thread_affinity(affinity);
     loop {
         if sh.cancelled.load(Ordering::Relaxed) {
             break;
@@ -665,8 +714,9 @@ fn build_tree(live: LiveState) -> (ScanOutput, u64, u64, u64, u64) {
     (ScanOutput { nodes, paths }, total_dirs, total_files, total_logical, total_disk_all)
 }
 
-fn run_scan(handle: Arc<DmHandle>, root: String, n_threads: usize) {
+fn run_scan(handle: Arc<DmHandle>, root: String, n_threads: usize, affinity: Option<usize>) {
     set_below_normal_priority();
+    set_thread_affinity(affinity);
     let t0 = Instant::now();
     let shared = handle.shared.clone();
     let cluster = handle.cluster;
@@ -681,7 +731,7 @@ fn run_scan(handle: Arc<DmHandle>, root: String, n_threads: usize) {
     let mut handles = Vec::with_capacity(n_threads);
     for _ in 0..n_threads {
         let sh = shared.clone();
-        handles.push(thread::spawn(move || worker(sh, cluster)));
+        handles.push(thread::spawn(move || worker(sh, cluster, affinity)));
     }
     for h in handles {
         if h.join().is_err() {
@@ -714,7 +764,7 @@ fn run_scan(handle: Arc<DmHandle>, root: String, n_threads: usize) {
 
 #[no_mangle]
 pub unsafe extern "C" fn dm_version() -> u32 {
-    10001
+    10003
 }
 
 #[no_mangle]
@@ -722,6 +772,7 @@ pub unsafe extern "C" fn dm_scan_start(
     root_ptr: *const u8,
     root_len: usize,
     threads: u32,
+    gui_core_mask: u64,
 ) -> *mut DmHandle {
     if root_ptr.is_null() || root_len == 0 {
         return std::ptr::null_mut();
@@ -735,13 +786,7 @@ pub unsafe extern "C" fn dm_scan_start(
     if root.is_empty() {
         return std::ptr::null_mut();
     }
-    let n_threads = if threads == 0 {
-        // 自动模式：系统最大线程数 - 1（至少 1），留一个逻辑核心给 GUI 与系统，避免界面卡顿
-        thread::available_parallelism().map(|n| n.get()).unwrap_or(8).saturating_sub(1).max(1)
-    } else {
-        threads as usize
-    }
-    .clamp(1, 64);
+    let (n_threads, affinity) = plan_scan_threads(threads, gui_core_mask);
 
     let valid = std::fs::metadata(&root).map(|m| m.is_dir()).unwrap_or(false);
     let cluster = if valid { cluster_size(&root) } else { 4096 };
@@ -797,7 +842,7 @@ pub unsafe extern "C" fn dm_scan_start(
     let root_clone = root;
     if thread::Builder::new()
         .name("dm-scan".into())
-        .spawn(move || run_scan(h2, root_clone, n_threads))
+        .spawn(move || run_scan(h2, root_clone, n_threads, affinity))
         .is_err()
     {
         handle.state.store(STATE_ERROR, Ordering::Release);

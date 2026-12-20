@@ -74,7 +74,7 @@ public static class DmNative
     public const uint StateError = 3;
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-    public static extern IntPtr dm_scan_start(IntPtr rootUtf8, nuint rootLen, uint threads);
+    public static extern IntPtr dm_scan_start(IntPtr rootUtf8, nuint rootLen, uint threads, ulong guiCoreMask);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern uint dm_progress(IntPtr handle, out DmProgress progress);

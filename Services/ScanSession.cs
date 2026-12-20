@@ -25,7 +25,7 @@ public sealed class ScanSession : IDisposable
         return s;
     }
 
-    public static ScanSession Start(string path, uint threads)
+    public static ScanSession Start(string path, uint threads, ulong guiCoreMask = 0)
     {
         string root = NormalizeRoot(path);
         byte[] utf8 = Encoding.UTF8.GetBytes(root);
@@ -34,7 +34,7 @@ public sealed class ScanSession : IDisposable
         {
             fixed (byte* p = utf8)
             {
-                h = DmNative.dm_scan_start((IntPtr)p, (nuint)utf8.Length, threads);
+                h = DmNative.dm_scan_start((IntPtr)p, (nuint)utf8.Length, threads, guiCoreMask);
             }
         }
         if (h == IntPtr.Zero)

@@ -1065,7 +1065,7 @@ internal sealed class PaneView
         ScanSession session;
         try
         {
-            session = ScanSession.Start(root, _host.ScanThreads);
+            session = ScanSession.Start(root, _host.ScanThreads, _host.GuiCoreMask);
         }
         catch (Exception ex)
         {

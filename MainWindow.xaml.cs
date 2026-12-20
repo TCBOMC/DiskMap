@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using DiskMap.Models;
@@ -48,6 +49,8 @@ public sealed partial class MainWindow : Window
 
     internal List<DriveInfo> Drives => _drives;
     internal uint ScanThreads => _scanThreads;
+    // GUI 线程绑定的物理核心掩码（0 表示未绑定/不避让），扫描线程会避开该核心的全部逻辑处理器
+    internal ulong GuiCoreMask { get; }
     internal int RefreshFps => _refreshFps;
     internal int DetailMode => Math.Clamp(_settings.DetailMode, 0, 1);
     internal bool ShowFreeSpace => _settings.ShowFreeSpace;
@@ -60,6 +63,7 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         _instance = this;
+        GuiCoreMask = PinGuiThreadToCore();
         InitSplitHost();
         _settings = AppSettings.Load();
         RootGrid.RequestedTheme = _settings.Theme == 1 ? ElementTheme.Light
@@ -1132,6 +1136,69 @@ public sealed partial class MainWindow : Window
             DefaultButton = ContentDialogButton.Close,
         };
         await dialog.ShowAsync();
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SystemLogicalProcessorInformation
+    {
+        public UIntPtr ProcessorMask;
+        public int Relationship;
+        public long Union1;
+        public long Union2;
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentThread();
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentProcessorNumber();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern UIntPtr SetThreadAffinityMask(IntPtr hThread, UIntPtr dwThreadAffinityMask);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetLogicalProcessorInformation(IntPtr buffer, ref uint returnedLength);
+
+    // 返回包含指定逻辑处理器的物理核心的全部逻辑处理器掩码；失败返回 0
+    private static ulong GetPhysicalCoreMask(int cpu)
+    {
+        uint len = 0;
+        GetLogicalProcessorInformation(IntPtr.Zero, ref len);
+        if (len == 0) return 0;
+        IntPtr buf = Marshal.AllocHGlobal((int)len);
+        try
+        {
+            if (!GetLogicalProcessorInformation(buf, ref len)) return 0;
+            int size = Marshal.SizeOf<SystemLogicalProcessorInformation>();
+            int count = (int)(len / (uint)size);
+            for (int i = 0; i < count; i++)
+            {
+                var info = Marshal.PtrToStructure<SystemLogicalProcessorInformation>(IntPtr.Add(buf, i * size));
+                if (info.Relationship != 0) continue;
+                ulong mask = info.ProcessorMask.ToUInt64();
+                if ((mask & (1UL << cpu)) != 0) return mask;
+            }
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buf);
+        }
+        return 0;
+    }
+
+    // 把 GUI 线程绑定到当前所在的物理核心（核心内的逻辑处理器都可用），并返回该核心的掩码：
+    // 扫描线程据此避开这个核心的全部线程（核心有 1 个或 2 个逻辑线程都一样）；扫描线程数等于最大线程数时不避让。
+    // 单逻辑处理器、超过 64 逻辑处理器（多处理器组）或设置失败时返回 0，扫描线程不限制亲和性。
+    private static ulong PinGuiThreadToCore()
+    {
+        int max = Environment.ProcessorCount;
+        if (max <= 1 || max > 64) return 0;
+        int cpu = (int)GetCurrentProcessorNumber();
+        if (cpu < 0 || cpu >= max) return 0;
+        ulong coreMask = GetPhysicalCoreMask(cpu);
+        if (coreMask == 0) coreMask = 1UL << cpu;
+        if (SetThreadAffinityMask(GetCurrentThread(), (UIntPtr)coreMask) == UIntPtr.Zero) return 0;
+        return coreMask;
     }
 
     private void MainWindow_Closed(object sender, WindowEventArgs args)
