@@ -65,7 +65,8 @@ public sealed partial class MainWindow : Window
         RootGrid.RequestedTheme = _settings.Theme == 1 ? ElementTheme.Light
             : _settings.Theme == 2 ? ElementTheme.Dark : ElementTheme.Default;
         TitleBarHelper.ApplySystemThemeToCaptionButtons(this, RootGrid.ActualTheme);
-        _scanThreads = (uint)Math.Clamp(_settings.Threads, 0, 64);
+        _settings.Threads = NormalizeThreadSetting(_settings.Threads);
+        _scanThreads = (uint)_settings.Threads;
         _refreshFps = Math.Clamp(_settings.RefreshFps <= 0 ? 10 : _settings.RefreshFps, 1, 60);
         _palette = TreemapPalette.Create(IsDarkTheme());
         ConfigureWindow();
@@ -749,6 +750,32 @@ public sealed partial class MainWindow : Window
         return item;
     }
 
+    // 扫描线程选项：自动(0)、1、2、4、8、12...（从 4 起每次 +4），按本机逻辑线程数裁切，末尾必须包含最大线程数
+    private static List<int> BuildThreadOptions()
+    {
+        int max = Math.Max(1, Environment.ProcessorCount);
+        var options = new List<int> { 0 };
+        foreach (int t in new[] { 1, 2 })
+        {
+            if (t <= max) options.Add(t);
+        }
+        for (int t = 4; t <= max; t += 4) options.Add(t);
+        if (max > 2 && options[^1] != max) options.Add(max);
+        return options;
+    }
+
+    // 将保存的线程设置对齐到当前机器可用的线程选项：合法则保留，否则取不超过它的最大选项（至少 1）
+    private static int NormalizeThreadSetting(int threads)
+    {
+        if (threads <= 0) return 0;
+        int best = 1;
+        foreach (int t in BuildThreadOptions())
+        {
+            if (t > 0 && t <= threads) best = t;
+        }
+        return best;
+    }
+
     private void BuildSettingsMenu()
     {
         _threadItems.Clear();
@@ -759,7 +786,7 @@ public sealed partial class MainWindow : Window
         _settingsMenu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
 
         var threadSub = NewSettingsSubItem(L10n.Get("扫描线程"));
-        foreach (int t in new[] { 0, 4, 8, 16, 32 })
+        foreach (int t in BuildThreadOptions())
         {
             var item = NewSettingsToggleItem(t == 0 ? L10n.Get("自动") : L10n.Fmt("{0} 线程", t), t);
             item.Click += ThreadItem_Click;

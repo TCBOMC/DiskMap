@@ -736,7 +736,8 @@ pub unsafe extern "C" fn dm_scan_start(
         return std::ptr::null_mut();
     }
     let n_threads = if threads == 0 {
-        thread::available_parallelism().map(|n| n.get()).unwrap_or(8).min(32)
+        // 自动模式：系统最大线程数 - 1（至少 1），留一个逻辑核心给 GUI 与系统，避免界面卡顿
+        thread::available_parallelism().map(|n| n.get()).unwrap_or(8).saturating_sub(1).max(1)
     } else {
         threads as usize
     }
