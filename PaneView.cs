@@ -154,14 +154,16 @@ internal sealed class PaneView
     private bool _pointerInCanvas;
     private int _hoverTipNode = -1;
     private double _hoverTipHeight;
-    // 缩放动画：记录旧布局各节点矩形，导航切换视图时在新旧矩形间插值
+    // 缩放动画：进入文件夹时从旧视图中该文件夹的方框放大铺满视口，退出时缩回父视图中的方框
     private const double ZoomAnimMs = 230;
+    private enum ZoomMode { None, In, Out, Fade }
     private DispatcherTimer _zoomTimer;
     private readonly Stopwatch _zoomWatch = new();
-    private bool _zoomAnimating;
+    private ZoomMode _zoomMode;
     private List<TreemapBox> _zoomOldBoxes = new();
-    private Dictionary<int, Rect> _zoomOldRects = new();
     private Rect _zoomOldViewport;
+    private Rect _zoomAnchor;
+    private ulong _zoomOldFreeBytes;
 
     private sealed class ZoomSnapshot
     {
@@ -169,6 +171,8 @@ internal sealed class PaneView
         public Dictionary<int, Rect> Rects;
         public float W;
         public float H;
+        public int Root;
+        public ulong FreeBytes;
     }
     // 详情显示方式：0=悬停显示（默认），1=点击显示。点击模式下钉住的节点索引
     private int _clickDetailNode = -1;
@@ -1968,7 +1972,7 @@ internal sealed class PaneView
         }
         EnsureFormats();
         var boxes = _layout.Boxes;
-        if (_zoomAnimating)
+        if (_zoomMode != ZoomMode.None)
         {
             DrawZoomFrame(ds, pal, boxes);
             return;
@@ -2011,7 +2015,7 @@ internal sealed class PaneView
         return Color.FromArgb((byte)(c.A * alpha / 255), c.R, c.G, c.B);
     }
 
-    private void DrawBoxRect(CanvasDrawingSession ds, in TreemapBox b, Rect rect, TreemapPalette pal, byte alpha, bool labels)
+    private void DrawBoxRect(CanvasDrawingSession ds, in TreemapBox b, Rect rect, TreemapPalette pal, byte alpha, bool labels, ulong? freeBytesOverride = null)
     {
         if (rect.Width < 0.5 || rect.Height < 0.5 || alpha == 0) return;
         var view = State.View;
@@ -2022,7 +2026,7 @@ internal sealed class PaneView
                 ds.DrawRectangle(rect, MulAlpha(pal.FreeStroke, alpha), 1f);
             if (labels && rect.Width >= 90f && rect.Height >= 22f)
             {
-                string label = L10n.Get("剩余空间") + "  " + Fmt.Human(_freeBytes);
+                string label = L10n.Get("剩余空间") + "  " + Fmt.Human(freeBytesOverride ?? _freeBytes);
                 var tr = new Rect(rect.X + 6, rect.Y, Math.Max(0, rect.Width - 12), rect.Height);
                 ds.DrawText(label, tr, MulAlpha(pal.FreeLabel, alpha), _fmtFolderHeader);
             }
@@ -2033,16 +2037,17 @@ internal sealed class PaneView
             var accents = pal.FolderAccents;
             Color accent = accents[b.Depth % accents.Length];
             ds.FillRectangle(rect, MulAlpha(pal.FolderFill, alpha));
-            if (b.HasHeader == 1 && rect.Height >= b.HeaderH)
+            float headerH = b.HeaderH > 0f && b.H > 0f ? (float)Math.Min(rect.Height, b.HeaderH * (rect.Height / b.H)) : b.HeaderH;
+            if (b.HasHeader == 1 && headerH >= 2f && rect.Height >= headerH)
             {
-                var hr = new Rect(rect.X, rect.Y, rect.Width, b.HeaderH);
+                var hr = new Rect(rect.X, rect.Y, rect.Width, headerH);
                 byte ha = (byte)(pal.Dark ? 0x66 : 0x40);
                 ds.FillRectangle(hr, MulAlpha(accent, (byte)(ha * alpha / 255)));
-                if (labels)
+                if (labels && headerH >= 12f)
                 {
                     string name = view.Data.GetName(b.Node);
                     string label = rect.Width >= 150f ? name + "   " + Fmt.Human(view.Disk[b.Node]) : name;
-                    var tr = new Rect(rect.X + 6, rect.Y, Math.Max(0, rect.Width - 12), b.HeaderH);
+                    var tr = new Rect(rect.X + 6, rect.Y, Math.Max(0, rect.Width - 12), headerH);
                     ds.DrawText(label, tr, MulAlpha(pal.HeaderText, alpha), _fmtFolderHeader);
                 }
             }
@@ -2075,6 +2080,8 @@ internal sealed class PaneView
             Rects = new Dictionary<int, Rect>(_layout.Boxes.Count),
             W = _layoutW,
             H = _layoutH,
+            Root = State.ViewRoot,
+            FreeBytes = _freeBytes,
         };
         for (int i = 0; i < _layout.Boxes.Count; i++)
         {
@@ -2085,31 +2092,91 @@ internal sealed class PaneView
         return snap;
     }
 
+    private static bool IsStrictDescendant(ScanView view, int node, int ancestor)
+    {
+        int p = view.Data.GetNode(node).Parent;
+        int guard = 0;
+        while (p >= 0 && guard++ < 512)
+        {
+            if (p == ancestor) return true;
+            p = view.Data.GetNode(p).Parent;
+        }
+        return false;
+    }
+
+    private Rect FindOldAnchorRect(ZoomSnapshot snap, ScanView view, int newRoot)
+    {
+        int p = newRoot;
+        int guard = 0;
+        while (p >= 0 && guard++ < 512)
+        {
+            if (snap.Rects.TryGetValue(p, out Rect r)) return r;
+            if (p == snap.Root) break;
+            p = view.Data.GetNode(p).Parent;
+        }
+        return _zoomOldViewport;
+    }
+
+    private Rect FindNewAnchorRect(ScanView view, int oldRoot)
+    {
+        var rects = new Dictionary<int, Rect>(_layout.Boxes.Count);
+        for (int i = 0; i < _layout.Boxes.Count; i++)
+        {
+            TreemapBox b = _layout.Boxes[i];
+            if (b.Node >= 0) rects[b.Node] = new Rect(b.X, b.Y, b.W, b.H);
+        }
+        int p = oldRoot;
+        int guard = 0;
+        while (p >= 0 && guard++ < 512)
+        {
+            if (rects.TryGetValue(p, out Rect r)) return r;
+            if (p == State.ViewRoot) break;
+            p = view.Data.GetNode(p).Parent;
+        }
+        return new Rect(0, 0, _layoutW, _layoutH);
+    }
+
     private void StartZoomAnimation(ZoomSnapshot snap)
     {
         if (snap == null || snap.Boxes.Count == 0 || _layout.Boxes.Count == 0) return;
         if (snap.W < 8f || snap.H < 8f || _layoutW < 8f || _layoutH < 8f) return;
+        var view = State.View;
+        int newRoot = State.ViewRoot;
+        if (view == null || newRoot == snap.Root) return;
         _zoomOldBoxes = snap.Boxes;
-        _zoomOldRects = snap.Rects;
         _zoomOldViewport = new Rect(0, 0, snap.W, snap.H);
-        _zoomAnimating = true;
+        _zoomOldFreeBytes = snap.FreeBytes;
+        if (IsStrictDescendant(view, newRoot, snap.Root))
+        {
+            // 进入子文件夹：新视图从旧视图中该文件夹的方框放大铺满视口
+            _zoomMode = ZoomMode.In;
+            _zoomAnchor = FindOldAnchorRect(snap, view, newRoot);
+        }
+        else if (IsStrictDescendant(view, snap.Root, newRoot))
+        {
+            // 退出到父文件夹：旧视图缩回新视图（父视图）中该文件夹的方框
+            _zoomMode = ZoomMode.Out;
+            _zoomAnchor = FindNewAnchorRect(view, snap.Root);
+        }
+        else
+        {
+            _zoomMode = ZoomMode.Fade;
+            _zoomAnchor = _zoomOldViewport;
+        }
         _zoomWatch.Restart();
         if (_zoomTimer == null)
         {
             _zoomTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(15) };
             _zoomTimer.Tick += (_, _) =>
             {
-                if (!_zoomAnimating)
+                if (_zoomMode == ZoomMode.None)
                 {
                     _zoomTimer.Stop();
                     return;
                 }
                 if (_zoomWatch.Elapsed.TotalMilliseconds >= ZoomAnimMs)
                 {
-                    _zoomAnimating = false;
-                    _zoomTimer.Stop();
-                    _zoomOldBoxes.Clear();
-                    _zoomOldRects.Clear();
+                    StopZoomAnimation();
                 }
                 Canvas.Invalidate();
             };
@@ -2118,13 +2185,19 @@ internal sealed class PaneView
         Canvas.Invalidate();
     }
 
-    private void CancelZoomAnimation()
+    private void StopZoomAnimation()
     {
-        if (!_zoomAnimating) return;
-        _zoomAnimating = false;
+        _zoomMode = ZoomMode.None;
         _zoomTimer?.Stop();
         _zoomOldBoxes.Clear();
-        _zoomOldRects.Clear();
+        _zoomAnchor = default;
+        _zoomOldViewport = default;
+    }
+
+    private void CancelZoomAnimation()
+    {
+        if (_zoomMode == ZoomMode.None) return;
+        StopZoomAnimation();
     }
 
     private static Rect LerpRect(Rect a, Rect b, double t)
@@ -2136,59 +2209,69 @@ internal sealed class PaneView
         return new Rect(x, y, Math.Max(0, w), Math.Max(0, h));
     }
 
-    private Rect ZoomStartRectFor(int node)
+    private static Rect MapRect(Rect src, Rect from, Rect to)
     {
-        var view = State.View;
-        if (_zoomOldRects.TryGetValue(node, out Rect r)) return r;
-        if (view != null && node >= 0 && node < view.Count)
+        double sx = from.Width > 0.01 ? to.Width / from.Width : 1;
+        double sy = from.Height > 0.01 ? to.Height / from.Height : 1;
+        return new Rect(to.X + (src.X - from.X) * sx, to.Y + (src.Y - from.Y) * sy,
+            Math.Max(0, src.Width * sx), Math.Max(0, src.Height * sy));
+    }
+
+    private void DrawOldZoomBoxes(CanvasDrawingSession ds, TreemapPalette pal, Rect to, byte alpha, bool labels)
+    {
+        if (alpha == 0) return;
+        for (int i = 0; i < _zoomOldBoxes.Count; i++)
         {
-            int p = view.Data.GetNode(node).Parent;
-            int guard = 0;
-            while (p >= 0 && guard++ < 256)
-            {
-                if (_zoomOldRects.TryGetValue(p, out Rect pr)) return pr;
-                p = view.Data.GetNode(p).Parent;
-            }
+            TreemapBox ob = _zoomOldBoxes[i];
+            Rect r = MapRect(new Rect(ob.X, ob.Y, ob.W, ob.H), _zoomOldViewport, to);
+            DrawBoxRect(ds, ob, r, pal, alpha, labels, _zoomOldFreeBytes);
         }
-        return _zoomOldViewport;
     }
 
     private void DrawZoomFrame(CanvasDrawingSession ds, TreemapPalette pal, List<TreemapBox> boxes)
     {
         double p = Math.Clamp(_zoomWatch.Elapsed.TotalMilliseconds / ZoomAnimMs, 0, 1);
         double ease = 1 - Math.Pow(1 - p, 3);
-        var newNodes = new HashSet<int>();
-        for (int i = 0; i < boxes.Count; i++)
+        Rect newViewport = new Rect(0, 0, _layoutW, _layoutH);
+        if (_zoomMode == ZoomMode.In)
         {
-            int n = boxes[i].Node;
-            if (n >= 0) newNodes.Add(n);
-        }
-        // 消失的旧方块：原地淡出
-        byte fade = (byte)Math.Round(255 * (1 - ease));
-        if (fade > 0)
-        {
-            for (int i = 0; i < _zoomOldBoxes.Count; i++)
+            byte oldAlpha = (byte)Math.Round(255 * (1 - ease));
+            DrawOldZoomBoxes(ds, pal, _zoomOldViewport, oldAlpha, true);
+            Rect cur = LerpRect(_zoomAnchor, newViewport, ease);
+            for (int i = 0; i < boxes.Count; i++)
             {
-                TreemapBox ob = _zoomOldBoxes[i];
-                if (ob.Node < 0 || newNodes.Contains(ob.Node)) continue;
-                DrawBoxRect(ds, ob, new Rect(ob.X, ob.Y, ob.W, ob.H), pal, fade, false);
+                TreemapBox nb = boxes[i];
+                Rect r = MapRect(new Rect(nb.X, nb.Y, nb.W, nb.H), newViewport, cur);
+                DrawBoxRect(ds, nb, r, pal, 255, ease > 0.6);
             }
+            return;
         }
-        // 新方块：从旧矩形（或最近祖先的旧矩形）插值到新矩形
-        for (int i = 0; i < boxes.Count; i++)
+        if (_zoomMode == ZoomMode.Out)
         {
-            TreemapBox nb = boxes[i];
-            Rect to = new Rect(nb.X, nb.Y, nb.W, nb.H);
-            if (nb.Node < 0)
+            byte newAlpha = (byte)Math.Round(255 * ease);
+            if (newAlpha > 0)
             {
-                DrawBoxRect(ds, nb, to, pal, 255, false);
-                continue;
+                for (int i = 0; i < boxes.Count; i++)
+                {
+                    TreemapBox nb = boxes[i];
+                    DrawBoxRect(ds, nb, new Rect(nb.X, nb.Y, nb.W, nb.H), pal, newAlpha, true);
+                }
             }
-            bool existed = _zoomOldRects.TryGetValue(nb.Node, out Rect from);
-            if (!existed) from = ZoomStartRectFor(nb.Node);
-            Rect cur = LerpRect(from, to, ease);
-            byte alpha = existed ? (byte)255 : (byte)Math.Round(255 * Math.Min(1.0, p / 0.35));
-            DrawBoxRect(ds, nb, cur, pal, alpha, false);
+            Rect cur = LerpRect(_zoomOldViewport, _zoomAnchor, ease);
+            byte oldAlpha = ease > 0.88 ? (byte)Math.Round(255 * Math.Max(0, (1 - ease) / 0.12)) : (byte)255;
+            DrawOldZoomBoxes(ds, pal, cur, oldAlpha, true);
+            return;
+        }
+        byte fadeOld = (byte)Math.Round(255 * (1 - ease));
+        DrawOldZoomBoxes(ds, pal, _zoomOldViewport, fadeOld, true);
+        byte fadeNew = (byte)Math.Round(255 * ease);
+        if (fadeNew > 0)
+        {
+            for (int i = 0; i < boxes.Count; i++)
+            {
+                TreemapBox nb = boxes[i];
+                DrawBoxRect(ds, nb, new Rect(nb.X, nb.Y, nb.W, nb.H), pal, fadeNew, true);
+            }
         }
     }
 
