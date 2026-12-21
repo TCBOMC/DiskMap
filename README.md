@@ -1,7 +1,7 @@
 # DiskMap
 
 基于 WinUI 3 + Win2D 的磁盘空间可视化工具。界面以 Treemap（矩形树图）展示目录与文件的占用情况，扫描核心用 Rust 编写，通过原生库调用；同时提供命令行模式做批量扫描与导出。
-<img width="1362" height="891" alt="图片" src="https://github.com/user-attachments/assets/2e4fe9cf-a7ec-4999-817b-0f62a9692a4a" />
+<img width="1362" height="891" alt="图片" src="https://github.com/user-attachments/assets/c9fec856-a7ff-4c3b-b800-187edb9e27aa" />
 
 ## 功能
 
