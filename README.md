@@ -20,7 +20,7 @@
 - Rust 工具链（仅重新编译扫描核心 `core/` 时需要）
 - Visual Studio 2022（含 Windows 应用开发工作负载）或仅用 `dotnet build`
 
-项目使用 WinUI 3（WindowsAppSDK）、Microsoft.Graphics.Win2D，unpackaged x64 部署。
+项目使用 WinUI 3（WindowsAppSDK）、Microsoft.Graphics.Win2D，unpackaged x64 部署。发布时 .NET 运行时与 Windows App SDK 均为自包含（`SelfContained=true` + `WindowsAppSDKSelfContained=true`），依赖随安装包一起安装，目标机器无需预装 .NET。
 
 ## 构建与运行
 
