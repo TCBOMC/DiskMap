@@ -2264,15 +2264,11 @@ internal sealed class PaneView
 
     private double ZoomDurationMs => _zoomMode == ZoomMode.Out ? ZoomAnimOutMs : ZoomAnimInMs;
 
-    // Android Material 3 Emphasized：进入 decelerate (0.05,0.7,0.1,1)，退出 accelerate (0.3,0,0.8,0.15)
-    private static double ZoomEaseIn(double p)
+    // 进入与退出共用对称的强 S 形缓动 (0.85, 0, 0.15, 1)：更大加速度/减速度，
+    // 加速段更短、中段高速行程更长、末段减速收得更快，仍保留起步与落位的缓入缓出
+    private static double ZoomEase(double p)
     {
-        return CubicBezierEase(p, 0.05, 0.7, 0.1, 1.0);
-    }
-
-    private static double ZoomEaseOut(double p)
-    {
-        return CubicBezierEase(p, 0.3, 0.0, 0.8, 0.15);
+        return CubicBezierEase(p, 0.85, 0.0, 0.15, 1.0);
     }
 
     private static double CubicBezierEase(double x, double x1, double y1, double x2, double y2)
@@ -2320,7 +2316,7 @@ internal sealed class PaneView
     private void DrawZoomFrame(CanvasDrawingSession ds, TreemapPalette pal, List<TreemapBox> boxes)
     {
         double p = Math.Clamp(_zoomWatch.Elapsed.TotalMilliseconds / ZoomDurationMs, 0, 1);
-        double ease = _zoomMode == ZoomMode.Out ? ZoomEaseOut(p) : ZoomEaseIn(p);
+        double ease = ZoomEase(p);
         Rect newViewport = new Rect(0, 0, _layoutW, _layoutH);
         if (_zoomMode == ZoomMode.In)
         {
