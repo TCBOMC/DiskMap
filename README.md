@@ -78,6 +78,10 @@ DiskMap.exe "D:\Projects" --filter "ext:py size:>1MB"
 - push 更新版本号（build 递增），上传 Actions artifact；
 - 打 tag 或手动选择 major/minor/patch 递增时，额外发布 GitHub Release。
 
+Release 更新说明优先取仓库内的 `.github/release-notes/<tag>.md`（如 `.github/release-notes/v1.1.8.md`），
+其次取附注标签的标签说明（`git tag -a v1.1.8 -m "更新说明"`）；两者都没有时回退为 GitHub 自动生成的变更说明。
+自定义说明末尾会自动附加从上一个标签到当前标签的 Full Changelog 对比链接。
+
 Inno Setup 脚本为 `installer/DiskMap.iss`，语言文件在 `installer/Languages/`。
 
 ## 许可证

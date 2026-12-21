@@ -110,6 +110,36 @@ jobs:
           path: installer/Output/DiskMap_Setup_*.exe
           if-no-files-found: error
 
+      - name: Collect release notes
+        id: notes
+        shell: pwsh
+        run: |
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          $nl = [Environment]::NewLine
+          $tag = "${{ needs.version-manager.outputs.release_tag }}"
+          $notes = ""
+          # 优先使用仓库内的更新说明文件 .github/release-notes/<tag>.md，其次使用附注标签的说明文字
+          $notesFile = ".github/release-notes/$tag.md"
+          if (Test-Path $notesFile) {
+            $notes = (Get-Content $notesFile -Raw -Encoding UTF8).Trim()
+          } else {
+            $tagMsg = (git tag -l --format='%(contents)' $tag) -join $nl
+            if ($tagMsg) { $notes = $tagMsg.Trim() }
+          }
+          $hasCustom = -not [string]::IsNullOrWhiteSpace($notes)
+          if ($hasCustom) {
+            $prev = git describe --tags --abbrev=0 "$tag^" 2>$null
+            if ($LASTEXITCODE -eq 0 -and $prev) {
+              $notes += "${nl}${nl}---${nl}**Full Changelog**: https://github.com/${{ github.repository }}/compare/$prev...$tag"
+            }
+          }
+          "has_custom=$($hasCustom.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          if ($hasCustom) {
+            $delim = "EOF_" + [guid]::NewGuid().ToString("N")
+            $out = "body<<$delim${nl}${notes}${nl}${delim}${nl}"
+            [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, $out, [System.Text.UTF8Encoding]::new($false))
+          }
+
       - name: Publish release
         if: needs.version-manager.outputs.publish == 'true'
         uses: softprops/action-gh-release@v2
@@ -117,4 +147,5 @@ jobs:
           tag_name: ${{ needs.version-manager.outputs.release_tag }}
           name: ${{ needs.version-manager.outputs.version }}
           files: installer/Output/DiskMap_Setup_*.exe
-          generate_release_notes: true
+          body: ${{ steps.notes.outputs.body }}
+          generate_release_notes: ${{ steps.notes.outputs.has_custom != 'true' }}
