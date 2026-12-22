@@ -1,6 +1,6 @@
 #define MyAppName "DiskMap"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.1.8"
+  #define MyAppVersion "1.1.9"
 #endif
 #define MyAppPublisher "TRSEIMC"
 #define MyAppURL "https://github.com/TCBOMC/DiskMap"
