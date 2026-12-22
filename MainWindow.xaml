@@ -531,6 +531,8 @@
                         TabWidthMode="SizeToContent"
                         CanReorderTabs="True"
                         CanDragTabs="True"
+                        TabDragStarting="Tabs_TabDragStarting"
+                        TabDragCompleted="Tabs_TabDragCompleted"
                         AddTabButtonClick="Tabs_AddTabButtonClick"
                         TabCloseRequested="Tabs_TabCloseRequested"
                         SelectionChanged="Tabs_SelectionChanged">

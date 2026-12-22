@@ -23,6 +23,7 @@ public sealed partial class MainWindow
     private readonly List<Workspace> _tabs = new();
     private Workspace _active;
     private bool _switchingTab;
+    private bool _tabDragging;
 
     private PaneView ActivePane => _active?.ActivePane;
 
@@ -201,10 +202,28 @@ public sealed partial class MainWindow
         DisposeWorkspace(ws);
     }
 
+    private void Tabs_TabDragStarting(TabView sender, TabViewTabDragStartingEventArgs args)
+    {
+        _tabDragging = true;
+    }
+
+    private void Tabs_TabDragCompleted(TabView sender, TabViewTabDragCompletedEventArgs args)
+    {
+        _tabDragging = false;
+        SyncActiveTabWithSelection();
+    }
+
     private void Tabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         DispatcherQueue.TryEnqueue(UpdateTabStripBackdrop);
-        if (_switchingTab) return;
+        // 拖动标签排序期间 TabView 会连续触发临时选中变化，忽略它们，等拖拽结束再同步最终选中项
+        if (_tabDragging || _switchingTab) return;
+        SyncActiveTabWithSelection();
+    }
+
+    private void SyncActiveTabWithSelection()
+    {
+        if (_tabDragging || _switchingTab) return;
         if (Tabs.SelectedItem is not TabViewItem item) return;
         var ws = _tabs.Find(t => ReferenceEquals(t.Item, item));
         if (ws == null || ReferenceEquals(ws, _active)) return;

@@ -115,6 +115,10 @@ internal sealed class PaneView
     public CanvasControl Canvas { get; private set; }
     private bool _canvasLoaded;
     private bool _rehostQueued;
+    private DispatcherTimer _canvasWatchTimer;
+    private int _canvasDrawSeq;
+    private int _canvasWatchSeq;
+    private int _canvasRecreateAttempts;
     public Border HoverTip { get; }
 
     // 工具栏控件
@@ -523,6 +527,8 @@ internal sealed class PaneView
         };
         _watchTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _watchTimer.Tick += (_, _) => WatchTick();
+        _canvasWatchTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        _canvasWatchTimer.Tick += (_, _) => VerifyCanvasAlive();
 
         Root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => _host.ActivatePane(this)), true);
         Root.Loaded += (_, _) => { LayoutDriveQuickPanel(true); ScheduleCanvasCheck(); };
@@ -538,6 +544,9 @@ internal sealed class PaneView
         {
             if (!ReferenceEquals(Canvas, canvas)) return;
             _canvasLoaded = true;
+            _canvasWatchSeq = _canvasDrawSeq;
+            _canvasWatchTimer.Stop();
+            _canvasWatchTimer.Start();
             canvas.DispatcherQueue?.TryEnqueue(() =>
             {
                 if (_disposed || !ReferenceEquals(Canvas, canvas)) return;
@@ -548,6 +557,7 @@ internal sealed class PaneView
         {
             if (!ReferenceEquals(Canvas, canvas)) return;
             _canvasLoaded = false;
+            _canvasWatchTimer.Stop();
             ScheduleCanvasCheck();
         };
         canvas.PointerMoved += Canvas_PointerMoved;
@@ -574,6 +584,19 @@ internal sealed class PaneView
         });
     }
 
+    private void VerifyCanvasAlive()
+    {
+        _canvasWatchTimer.Stop();
+        if (_disposed || !_canvasLoaded || !IsConnectedToRoot(Canvas)) return;
+        var canvas = Canvas;
+        if (canvas.ActualWidth < 8 || canvas.ActualHeight < 8) return;
+        if (_canvasDrawSeq != _canvasWatchSeq) return;
+        // Win2D CanvasControl 在快速卸载/重载后可能 Loaded 正常但不再出帧：重建控件恢复绘制
+        if (_canvasRecreateAttempts >= 2) return;
+        _canvasRecreateAttempts++;
+        RecreateCanvas();
+    }
+
     private bool IsConnectedToRoot(DependencyObject element)
     {
         var cur = element;
@@ -588,6 +611,7 @@ internal sealed class PaneView
 
     private void RecreateCanvas()
     {
+        _canvasWatchTimer.Stop();
         var old = Canvas;
         try
         {
@@ -1979,6 +2003,8 @@ internal sealed class PaneView
 
     private void Canvas_DrawCore(CanvasControl sender, CanvasDrawEventArgs args)
     {
+        _canvasDrawSeq++;
+        _canvasRecreateAttempts = 0;
         if (_disposed) return;
         var ds = args.DrawingSession;
         var pal = _host.Palette ?? TreemapPalette.Create(_host.IsDarkTheme());
@@ -3370,6 +3396,7 @@ internal sealed class PaneView
             _filterTimer.Stop();
             _resizeTimer.Stop();
             _watchTimer.Stop();
+            _canvasWatchTimer.Stop();
             CancelZoomAnimation();
             StopPollTimer();
             StopWatcher();
